@@ -76,4 +76,33 @@ setup; fill; run STUB_ADMIN=200
 ok "管理画面が誰にでも開くなら失敗で終わる" '[ $RC -ne 0 ] && grep -q Access "$W/out.txt"'
 setup; fill; printf 'LAST=no-newline' >> "$W/.env"; run
 ok "末尾に改行がない .env でも壊さない" '[ "$(val LAST)" = "no-newline" ] && [ "$(val RETENTION_DAYS)" = 365 ]'
+# ---- ./install.sh agent ----
+setup_agent() {
+    setup; fill
+    mkdir -p "$W/agent/quadlet" "$W/units"
+    cp "$ROOT/agent/quadlet/mimamori-agent.container.in" "$W/agent/quadlet/"
+    mkdir -p "$W/agent/bin"; printf '#!/bin/sh\necho "$2" > "$STUB_LOG/notified"\n' > "$W/agent/bin/notify_failure.sh"
+    chmod +x "$W/agent/bin/notify_failure.sh"
+    echo "AGENT_BEARER=agt_x.agent-secret" >> "$W/.env"
+    printf '#!/bin/sh\necho 0\n' > "$W/bin/id"
+    printf '#!/bin/sh\necho "$*" >> "$STUB_LOG/systemctl.log"\n' > "$W/bin/systemctl"
+    printf '#!/bin/sh\necho "$*" >> "$STUB_LOG/podman.log"\ncase "$1" in exec) exit "${STUB_HEALTHY:-0}";; esac\n' > "$W/bin/podman"
+    printf '#!/bin/sh\nshift\n"$@"\nrc=$?\n[ -z "$STUB_TIMEOUT" ] || exit 124\nexit $rc\n' > "$W/bin/timeout"
+    chmod +x "$W/bin/"*
+}
+run_agent() { (cd "$W" && env PATH="$W/bin:$PATH" STUB_LOG="$W" STUB_TIMEOUT= UNIT_DIR="$W/units" VERIFY_TRIES=2 VERIFY_WAIT=0 "$@" ./install.sh agent > "$W/out.txt" 2>&1); RC=$?; }
+
+setup_agent; sed -i.bak '/^AGENT_BEARER=/d' "$W/.env"; run_agent
+ok "連携: 鍵がなければ、項目名を示して止まる" '[ $RC -ne 0 ] && grep -q AGENT_BEARER "$W/out.txt" && [ ! -e "$W/podman.log" ]'
+ok "連携: 使わない暗号鍵を作らない" '[ -z "$(val ENCRYPTION_KEY)" ]'
+setup_agent; run_agent
+ok "連携: 自動起動の定義を置いて起動する" '[ $RC -eq 0 ] && grep -q "WantedBy=multi-user.target" "$W/units/mimamori-agent.container" && grep -q "restart mimamori-agent" "$W/systemctl.log"'
+ok "連携: 定義に未置換の項目も秘密もない" '! grep -qE "@[A-Z_]+@|agent-secret" "$W/units/mimamori-agent.container" && grep -q "TimeoutStartSec=1200" "$W/units/mimamori-agent.container"'
+ok "連携: 秘密を画面に出さない" '! grep -q agent-secret "$W/out.txt"'
+setup_agent; run_agent STUB_TIMEOUT=1
+ok "連携: 時間切れなら知らせて止まる" '[ $RC -ne 0 ] && [ "$(cat "$W/notified")" = "時間切れ" ] && [ ! -e "$W/systemctl.log" ]'
+setup_agent; run_agent STUB_HEALTHY=1
+ok "連携: 動いていなければ失敗で終わる" '[ $RC -ne 0 ]'
+setup_agent; run
+ok "連携の鍵をコアに渡さない" '[ $RC -eq 0 ] && ! grep -q AGENT_ "$W/secrets.json"'
 exit $FAILED

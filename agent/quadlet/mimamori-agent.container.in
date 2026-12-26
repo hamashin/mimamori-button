@@ -1,0 +1,27 @@
+[Unit]
+Description=見守りボタンの連携 (読み上げ、監視、バックアップ)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=mimamori-agent
+Image=@IMAGE@
+Network=host
+EnvironmentFile=@ENV_FILE@
+Volume=@DATA_DIR@:/data
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=all
+HealthCmd=python -m mimamori_agent.healthcheck
+HealthInterval=30s
+HealthStartPeriod=60s
+HealthOnFailure=kill
+
+[Service]
+Restart=always
+RestartSec=10
+TimeoutStartSec=@TIMEOUT@
+ExecStopPost=@DIR@/agent/bin/notify_failure.sh %n
+
+[Install]
+WantedBy=multi-user.target
