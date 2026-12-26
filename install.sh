@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # 見守りボタンの導入と更新。何度実行してもよい。
 #   ./install.sh core    Cloudflare にコアシステムを配置する
+#   ./install.sh agent   ホームラボの連携プログラムを動かす (任意。podman と systemd のある Linux で、root として)
 # 設定は .env。既存の値は変えず、足りない項目だけを足す。
 set -euo pipefail
 cd "$(dirname "$0")"
 
 ENV_FILE=.env
 SAMPLE_FILE=.env.sample
-REQUIRED=(LINE_CHANNEL_ACCESS_TOKEN LINE_CHANNEL_SECRET ENCRYPTION_KEY ADMIN_WEBHOOK_URL ACCESS_TEAM_DOMAIN ACCESS_AUD CORE_HOSTNAME)
+CORE_REQUIRED=(LINE_CHANNEL_ACCESS_TOKEN LINE_CHANNEL_SECRET ENCRYPTION_KEY ADMIN_WEBHOOK_URL ACCESS_TEAM_DOMAIN ACCESS_AUD CORE_HOSTNAME)
+AGENT_REQUIRED=(CORE_HOSTNAME ADMIN_WEBHOOK_URL AGENT_BEARER)
+AGENT_IMAGE=localhost/mimamori-agent:latest
+UNIT_DIR="${UNIT_DIR:-/etc/containers/systemd}"
 NODE_MIN=22.19.0
 VERIFY_TRIES="${VERIFY_TRIES:-10}"
 VERIFY_WAIT="${VERIFY_WAIT:-3}"
@@ -35,6 +39,9 @@ prepare_env() {
         key="${BASH_REMATCH[1]}"
         grep -qE "^${key}=" "$ENV_FILE" || { printf '%s\n' "$line" >> "$ENV_FILE"; echo ".env に ${key} を足しました"; }
     done < "$SAMPLE_FILE"
+}
+
+prepare_key() {
     if [ -z "$(value ENCRYPTION_KEY)" ]; then
         # 空の行を残すと項目が重複するので、その行だけを置き換える
         local tmp
@@ -45,10 +52,11 @@ prepare_env() {
     fi
 }
 
-check_required() {
-    local key missing=()
-    for key in "${REQUIRED[@]}"; do [ -n "$(value "$key")" ] || missing+=("$key"); done
-    [ ${#missing[@]} -eq 0 ] || die ".env の次の項目が空です: ${missing[*]} (説明は docs/setup-core.md)"
+check_required() { # 説明の場所 項目...
+    local guide="$1" key missing=()
+    shift
+    for key in "$@"; do [ -n "$(value "$key")" ] || missing+=("$key"); done
+    [ ${#missing[@]} -eq 0 ] || die ".env の次の項目が空です: ${missing[*]} (説明は ${guide})"
 }
 
 # コアと同じ検査を配置の前に行う。項目名だけを出し、値は出さない
@@ -81,7 +89,8 @@ install_core() {
     node -e 'const [a,b]=[process.versions.node,process.argv[1]].map(v=>v.split(".").map(Number));process.exit(a[0]>b[0]||(a[0]===b[0]&&a[1]>=b[1])?0:1)' "$NODE_MIN" \
         || die "Node.js ${NODE_MIN} 以上が必要です"
     prepare_env
-    check_required
+    prepare_key
+    check_required docs/setup-core.md "${CORE_REQUIRED[@]}"
     check_values
 
     echo "部品を入れて、試験を行います"
@@ -94,7 +103,7 @@ install_core() {
         const fs = require("fs");
         const read = (f) => Object.fromEntries(fs.readFileSync(f, "utf8").split(/\r?\n/).map((l) => /^([A-Z_]+)=(.*)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
         const [env, sample] = [read(process.argv[1]), read(process.argv[2])];
-        fs.writeFileSync(process.argv[3], JSON.stringify(Object.fromEntries(Object.keys(sample).filter((k) => k !== "CORE_HOSTNAME").map((k) => [k, env[k]]))));
+        fs.writeFileSync(process.argv[3], JSON.stringify(Object.fromEntries(Object.keys(sample).filter((k) => k !== "CORE_HOSTNAME" && !k.startsWith("AGENT_")).map((k) => [k, env[k]]))));
     ' "$ENV_FILE" "$SAMPLE_FILE" "$SECRETS_FILE"
 
     local host
@@ -109,7 +118,43 @@ install_core() {
     echo "LINE の Webhook URL: https://${host}/line/webhook"
 }
 
+install_agent() {
+    [ "$(id -u)" = 0 ] || die "root で実行してください"
+    command -v podman > /dev/null || die "podman を入れてください"
+    command -v systemctl > /dev/null || die "systemd のある Linux で実行してください"
+    prepare_env
+    check_required docs/setup-agent.md "${AGENT_REQUIRED[@]}"
+    [ -z "$(value AGENT_SAY_URL)" ] || check_required docs/setup-agent.md AGENT_SAY_TOKEN
+
+    local limit rc=0 unit="$UNIT_DIR/mimamori-agent.container"
+    limit="$(value AGENT_TIMEOUT_SECONDS)"
+    [[ "$limit" =~ ^[1-9][0-9]*$ ]] || die ".env の AGENT_TIMEOUT_SECONDS が正しくありません"
+    echo "イメージを作ります (上限 ${limit} 秒)"
+    timeout "$limit" podman build -q --network host -t "$AGENT_IMAGE" agent > /dev/null || rc=$?
+    if [ "$rc" = 124 ]; then agent/bin/notify_failure.sh "イメージの作成" "時間切れ"; fi
+    [ "$rc" = 0 ] || die "イメージを作れませんでした"
+
+    mkdir -p "$UNIT_DIR"
+    (umask 077 && mkdir -p data)
+    sed -e "s|@IMAGE@|${AGENT_IMAGE}|" -e "s|@ENV_FILE@|${PWD}/${ENV_FILE}|" -e "s|@DATA_DIR@|${PWD}/data|" \
+        -e "s|@TIMEOUT@|${limit}|" -e "s|@DIR@|${PWD}|" agent/quadlet/mimamori-agent.container.in > "$unit"
+    chmod 644 "$unit"
+    systemctl daemon-reload
+    systemctl restart mimamori-agent.service
+
+    local i
+    for ((i = 0; i < VERIFY_TRIES; i++)); do
+        if podman exec mimamori-agent python -m mimamori_agent.healthcheck > /dev/null 2>&1; then
+            echo "動いています。管理画面の「ホームラボ・控え」に接続の時刻が出ることを確かめてください"
+            return
+        fi
+        sleep "$VERIFY_WAIT"
+    done
+    die "起動を確認できません。journalctl -u mimamori-agent を確かめてください"
+}
+
 case "${1:-}" in
     core) install_core ;;
-    *) echo "使い方: ./install.sh core" >&2; exit 2 ;;
+    agent) install_agent ;;
+    *) echo "使い方: ./install.sh core | agent" >&2; exit 2 ;;
 esac

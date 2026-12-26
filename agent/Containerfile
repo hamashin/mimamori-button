@@ -1,0 +1,5 @@
+FROM docker.io/library/python:3.14-slim
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY mimamori_agent ./mimamori_agent
+CMD ["python", "-m", "mimamori_agent.main"]
