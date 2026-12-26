@@ -1,10 +1,14 @@
 import { env } from "cloudflare:workers";
-import { runInDurableObject } from "cloudflare:test";
+import { runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { exports } from "cloudflare:workers";
 import type { Core } from "../src/core";
-import type { Env } from "../src/types";
+import { encrypt, issueCredential, lookupHash } from "../src/crypto";
+import type { Env, Tier } from "../src/types";
 
 export const testEnv = env as unknown as Env;
-export const T0 = Date.parse("2026-12-26T21:14:00+09:00");
+// 実際の時刻より先にして、アラームが試験の途中で勝手に動かないようにする
+export const T0 = Date.parse("2036-12-26T21:14:00+09:00");
+export const MINUTE = 60_000;
 
 export interface Call { url: string; method: string; headers: Headers; body: any }
 
@@ -34,4 +38,55 @@ export async function setupCore(name = "main") {
     core.deps = { now: () => clock.now, fetch: http.fetch as typeof fetch };
   });
   return { stub, clock, http };
+}
+
+export type Ctx = Awaited<ReturnType<typeof setupCore>>;
+export const sqlOf = <T>(stub: Ctx["stub"], query: string, ...args: unknown[]): Promise<T[]> =>
+  runInDurableObject(stub, (_c, state) => state.storage.sql.exec(query, ...args).toArray() as T[]);
+
+export async function seedDevice(ctx: Ctx, callName = "お母さん") {
+  const c = await issueCredential("dev");
+  await sqlOf(ctx.stub, "INSERT INTO devices(id,name,call_name,salt,hash,created_at) VALUES(?,?,?,?,?,?)", c.id, callName, callName, c.salt, c.hash, ctx.clock.now);
+  return { id: c.id, auth: `Bearer ${c.bearer}` };
+}
+
+export async function seedContact(ctx: Ctx, dest: string, name = dest, kind: "line_user" | "line_group" = "line_group") {
+  const id = `con_${dest}`;
+  await sqlOf(ctx.stub, "INSERT INTO contacts(id,name,kind,dest_enc,dest_lookup,created_at) VALUES(?,?,?,?,?,?)",
+    id, name, kind, await encrypt(dest, testEnv.ENCRYPTION_KEY), await lookupHash(dest, testEnv.ENCRYPTION_KEY), ctx.clock.now);
+  return id;
+}
+
+export const seedRoute = (ctx: Ctx, deviceId: string, contactId: string, tier: Tier = "primary") =>
+  sqlOf(ctx.stub, "INSERT INTO routes(device_id,contact_id,tier) VALUES(?,?,?)", deviceId, contactId, tier);
+
+/** 主な連絡先と予備を持つ端末をまとめて作る */
+export async function seedHome(ctx: Ctx, primary: string[], backup: string[] = [], callName = "お母さん") {
+  const device = await seedDevice(ctx, callName);
+  for (const d of primary) await seedRoute(ctx, device.id, await seedContact(ctx, d), "primary");
+  for (const d of backup) await seedRoute(ctx, device.id, await seedContact(ctx, d), "backup");
+  return device;
+}
+
+/** 指定した時刻まで時計を進めながら、期限の来たアラームを順に動かす */
+export async function runUntil(ctx: Ctx, until: number) {
+  for (let i = 0; i < 2000; i++) {
+    const at = await runInDurableObject(ctx.stub, (_c, state) => state.storage.getAlarm());
+    if (at === null || at > until) { ctx.clock.now = Math.max(ctx.clock.now, until); return; }
+    ctx.clock.now = Math.max(ctx.clock.now, at);
+    await runDurableObjectAlarm(ctx.stub);
+  }
+  throw new Error("アラームが止まらない");
+}
+
+export const eventInput = (over: Partial<{ event_id: string; pressed_at: number | null; elapsed_ms: number | null; drill: boolean }> = {}) =>
+  ({ event_id: crypto.randomUUID(), pressed_at: null, elapsed_ms: 5000, drill: false, ...over });
+
+export function call(path: string, init: { method?: string; auth?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<Response> {
+  return (exports as any).default.fetch(`https://core.example.com${path}`, {
+    method: init.method ?? (init.body === undefined ? "GET" : "POST"),
+    headers: { ...(init.auth ? { authorization: init.auth } : {}), "content-type": "application/json", ...init.headers },
+    body: init.body === undefined ? undefined : typeof init.body === "string" ? init.body : JSON.stringify(init.body),
+    redirect: "manual",
+  });
 }

@@ -1,14 +1,218 @@
 import { DurableObject } from "cloudflare:workers";
+import { loadConfig, type Config } from "./config";
+import { decrypt, parseBearer, verifyToken } from "./crypto";
+import { LineClient } from "./line";
 import { migrate } from "./migrations";
-import type { Deps, Env } from "./types";
+import { resolvePressedAt, retryDelayMs } from "./schedule";
+import { dateTimeText, lineMessage, replyText, type EventText, type NoticeKind } from "./text";
+import type { Deps, Env, EventState, EventView, Tier } from "./types";
+
+const SECOND = 1000;
+const HOUR = 3600 * SECOND;
+const LEASE = 30 * SECOND; // 送信を始めてから、結果が分からないまま次に試すまでの時間
+const DELIVERY_BATCH = 20; // 1 回のアラームで送る数。無料枠の外部通信 50 件に収める
+const NOTICE_BATCH = 10;
+const NOTICE_ATTEMPTS_MAX = 10;
+const DELIVERY_LIFETIME = 23 * HOUR; // LINE の再試行キーの有効期間 24 時間を超えない
+const TROUBLE_ATTEMPTS = 2; // この回数失敗したら管理者へ知らせる
+
+export interface CreateEventInput { event_id: string; pressed_at: number | null; elapsed_ms: number | null; drill: boolean }
+
+type EventRow = {
+  number: number; id: string; device_id: string; call_name: string; drill: number; pressed_at: number; time_estimated: number;
+  received_at: number; state: EventState; step: number; next_step_at: number | null; last_nudge_at: number | null; ended_at: number | null;
+};
+type DeliveryRow = {
+  id: number; event_id: string; contact_id: string; tier: Tier; retry_key: string; body: string; attempts: number; created_at: number;
+};
+type NoticeRow = { id: number; text: string; attempts: number };
+
+const textOf = (e: EventRow): EventText =>
+  ({ number: e.number, callName: e.call_name, pressedAt: e.pressed_at, timeEstimated: !!e.time_estimated, drill: !!e.drill });
+
+/** ISO 8601 の日本時間。例: 2026-12-26T21:14:00+09:00 */
+const isoJst = (at: number): string => `${new Date(at + 9 * HOUR).toISOString().slice(0, 19)}+09:00`;
 
 /** 設定・通知・送信待ちを持つ、ただ 1 つの Durable Object */
 export class Core extends DurableObject<Env> {
   deps: Deps = { now: () => Date.now(), fetch: (input, init) => fetch(input, init) };
+  private readonly sql: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.sql = ctx.storage.sql;
     void ctx.blockConcurrencyWhile(async () => { migrate(ctx.storage); });
+  }
+
+  private get config(): Config { return loadConfig(this.env); }
+  private get line(): LineClient { return new LineClient(this.config.lineToken, this.deps); }
+  private all<T extends Record<string, SqlStorageValue>>(query: string, ...args: SqlStorageValue[]): T[] {
+    return this.sql.exec<T>(query, ...args).toArray();
+  }
+
+  // ---- 認証 ----
+
+  /** 正しい鍵なら端末またはホームラボの ID を返す */
+  async authenticate(header: string | null, kind: "device" | "agent"): Promise<string | null> {
+    const given = parseBearer(header);
+    if (!given) return null;
+    const [row] = this.all<{ salt: string; hash: string }>(
+      `SELECT salt, hash FROM ${kind === "device" ? "devices" : "agents"} WHERE id=? AND enabled=1`, given.id);
+    return row && (await verifyToken(given.token, row.salt, row.hash)) ? given.id : null;
+  }
+
+  // ---- 通知の受付 ----
+
+  /** 通知を保存し、送信を予約する。同じ ID の 2 回目以降は最初の内容を返す。他の端末の ID なら null */
+  async createEvent(deviceId: string, input: CreateEventInput): Promise<EventView | null> {
+    const existing = this.eventRow(input.event_id);
+    if (existing) return existing.device_id === deviceId ? this.view(existing) : null;
+
+    const now = this.deps.now();
+    const pressed = resolvePressedAt(input.pressed_at, input.elapsed_ms, now);
+    const event = this.ctx.storage.transactionSync(() => {
+      this.sql.exec(
+        `INSERT INTO events(id, device_id, call_name, drill, pressed_at, time_estimated, received_at, state)
+         SELECT ?, id, call_name, ?, ?, ?, ?, 'sending' FROM devices WHERE id=?`,
+        input.event_id, input.drill ? 1 : 0, pressed.at, pressed.estimated ? 1 : 0, now, deviceId);
+      const row = this.eventRow(input.event_id)!;
+      if (!this.enqueue(row, "first", "primary")) this.trouble(row, "この端末には有効な通知先がありません");
+      return row;
+    });
+    await this.reschedule();
+    return this.view(event);
+  }
+
+  async getEvent(deviceId: string, eventId: string): Promise<EventView | null> {
+    const row = this.eventRow(eventId);
+    return row?.device_id === deviceId ? this.view(row) : null;
+  }
+
+  private eventRow(id: string): EventRow | undefined {
+    return this.all<EventRow>("SELECT * FROM events WHERE id=?", id)[0];
+  }
+
+  private view(e: EventRow): EventView {
+    const replies = this.all<{ name: string; label: string; at: number }>("SELECT name, label, at FROM replies WHERE event_id=? ORDER BY id", e.id);
+    return {
+      event_id: e.id, number: e.number, state: e.state, pressed_at: isoJst(e.pressed_at),
+      replies: replies.map((r) => ({ text: replyText(r.name, r.label), at: isoJst(r.at) })),
+    };
+  }
+
+  // ---- LINE の送信 ----
+
+  /** 連絡先ごとに送信待ちを作り、宛先の数を返す */
+  private enqueue(e: EventRow, kind: Exclude<NoticeKind, "share">, scope: "primary" | "all"): number {
+    const targets = this.all<{ contact_id: string; tier: Tier }>(
+      `SELECT r.contact_id, r.tier FROM routes r JOIN contacts c ON c.id = r.contact_id
+       WHERE r.device_id=? AND c.enabled=1 AND (r.tier='primary' OR ?='all')`, e.device_id, scope);
+    const body = JSON.stringify(lineMessage(textOf(e), kind, this.config.replyLabels));
+    for (const t of targets) this.insertDelivery(e.id, t.contact_id, kind, t.tier, body);
+    return targets.length;
+  }
+
+  private insertDelivery(eventId: string, contactId: string, kind: NoticeKind, tier: Tier, body: string): void {
+    const now = this.deps.now();
+    this.sql.exec(
+      `INSERT INTO deliveries(event_id, contact_id, kind, tier, retry_key, body, status, next_attempt_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)`, eventId, contactId, kind, tier, crypto.randomUUID(), body, now, now);
+  }
+
+  /** 期限の来た送信を取り出す。先に次の時刻を書くので、途中で落ちても LEASE 後に同じキーで再開できる */
+  claimDue(now: number): DeliveryRow[] {
+    return this.all<DeliveryRow>(
+      `UPDATE deliveries SET attempts = attempts + 1, next_attempt_at = ?
+       WHERE id IN (SELECT id FROM deliveries WHERE status='pending' AND next_attempt_at <= ? ORDER BY next_attempt_at, id LIMIT ?)
+       RETURNING id, event_id, contact_id, tier, retry_key, body, attempts, created_at`, now + LEASE, now, DELIVERY_BATCH);
+  }
+
+  private async deliver(d: DeliveryRow): Promise<void> {
+    const [contact] = this.all<{ name: string; dest_enc: string }>("SELECT name, dest_enc FROM contacts WHERE id=?", d.contact_id);
+    const result = contact
+      ? await this.line.push(await decrypt(contact.dest_enc, this.config.encryptionKey), JSON.parse(d.body), d.retry_key)
+      : { kind: "failed" as const, error: "連絡先が削除されています" };
+    const now = this.deps.now();
+    if (result.kind === "accepted") {
+      this.sql.exec("UPDATE deliveries SET status='accepted', accepted_at=?, last_error=NULL WHERE id=?", now, d.id);
+      if (d.tier === "primary") this.sql.exec("UPDATE events SET state='notified' WHERE id=? AND state='sending'", d.event_id);
+      return;
+    }
+    const expired = now - d.created_at > DELIVERY_LIFETIME;
+    const failed = result.kind === "failed" || expired;
+    this.sql.exec("UPDATE deliveries SET status=?, next_attempt_at=?, last_error=? WHERE id=? AND status='pending'",
+      failed ? "failed" : "pending", now + retryDelayMs(d.attempts), result.error, d.id);
+    if (failed || d.attempts >= TROUBLE_ATTEMPTS) {
+      const event = this.eventRow(d.event_id);
+      if (event) this.trouble(event, `LINE で「${contact?.name ?? "不明"}」に届けられません (${result.error})`);
+    }
+  }
+
+  // ---- 管理者への通知 ----
+
+  /** 緊急の内容そのものを管理者へ流す。1 件の通知につき 1 回だけ */
+  private trouble(e: EventRow, reason: string): void {
+    this.insertNotice(`event:${e.id}:trouble`,
+      `${e.drill ? "【訓練】" : "【緊急】"}${e.call_name}がボタンを押しました ${dateTimeText(e.pressed_at)} #${e.number}\n${reason}`);
+  }
+
+  private insertNotice(dedupKey: string, text: string): void {
+    const now = this.deps.now();
+    this.sql.exec("INSERT OR IGNORE INTO notices(dedup_key, text, status, next_attempt_at, created_at) VALUES (?, ?, 'pending', ?, ?)",
+      dedupKey, text, now, now);
+  }
+
+  /** 管理者へ知らせる。同じ dedupKey は 1 回だけ */
+  async addNotice(dedupKey: string, text: string): Promise<void> {
+    this.insertNotice(dedupKey, text);
+    await this.reschedule();
+  }
+
+  private async sendNotices(now: number): Promise<void> {
+    const due = this.all<NoticeRow>(
+      `UPDATE notices SET attempts = attempts + 1, next_attempt_at = ?
+       WHERE id IN (SELECT id FROM notices WHERE status='pending' AND next_attempt_at <= ? ORDER BY id LIMIT ?)
+       RETURNING id, text, attempts`, now + LEASE, now, NOTICE_BATCH);
+    await Promise.all(due.map(async (n) => {
+      let ok = false;
+      try {
+        const res = await this.deps.fetch(this.config.adminWebhookUrl, {
+          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: n.text }),
+          signal: AbortSignal.timeout(10 * SECOND),
+        });
+        ok = res.ok;
+        await res.body?.cancel();
+      } catch { /* 下で再試行を予約する */ }
+      const status = ok ? "sent" : n.attempts >= NOTICE_ATTEMPTS_MAX ? "failed" : "pending";
+      if (status === "failed") console.error("管理者への通知を諦めました", n.id);
+      this.sql.exec("UPDATE notices SET status=?, next_attempt_at=? WHERE id=?", status, this.deps.now() + retryDelayMs(n.attempts), n.id);
+    }));
+  }
+
+  // ---- アラーム ----
+
+  override async alarm(): Promise<void> {
+    try {
+      const now = this.deps.now();
+      await Promise.all(this.claimDue(now).map((d) => this.deliver(d)));
+      await this.sendNotices(now);
+      await this.reschedule();
+    } catch (e) {
+      // 例外の文には宛先が入りうるため、種類だけを残す
+      console.error("アラームの処理に失敗しました", e instanceof Error ? e.name : "不明");
+      await this.ctx.storage.setAlarm(this.deps.now() + LEASE);
+    }
+  }
+
+  /** 送信待ちと管理者への通知のうち、最も早い時刻にアラームを合わせる */
+  private async reschedule(): Promise<void> {
+    const { at } = this.sql.exec<{ at: number | null }>(
+      `SELECT MIN(at) AS at FROM (
+         SELECT MIN(next_attempt_at) AS at FROM deliveries WHERE status='pending'
+         UNION ALL SELECT MIN(next_attempt_at) FROM notices WHERE status='pending'
+         UNION ALL SELECT MIN(next_step_at) FROM events WHERE next_step_at IS NOT NULL)`).one();
+    if (at === null) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(Math.max(at, this.deps.now()));
   }
 }
 

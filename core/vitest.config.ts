@@ -20,4 +20,5 @@ const bindings = {
 
 export default defineConfig({
   plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" }, miniflare: { bindings } })],
+  test: { setupFiles: ["./test/setup.ts"] },
 });
