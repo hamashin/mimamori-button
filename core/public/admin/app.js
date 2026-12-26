@@ -95,7 +95,7 @@ function drillDialog(device) {
 function closeDialog(event) {
   openDialog({
     title: "対応済みにする", ok: "対応済みにする",
-    body: [h("p", {}, `${event.call_name}の通知 #${event.number} を終わらせ、再通知と読み上げを止めます。本人の無事を確かめてから押してください。`)],
+    body: [h("p", {}, `${event.call_name}の通知 #${event.number} を終わらせ、再通知と読み上げを止めます。通知を受け取った人にも、対応済みになったことを知らせます。本人の無事を確かめてから押してください。`)],
     onOk: () => api(`/events/${event.event_id}/close`, "POST", {}).then(() => null),
   });
 }

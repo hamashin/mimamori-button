@@ -5,7 +5,7 @@ import { LineClient, type LineSource } from "./line";
 import { migrate } from "./migrations";
 import { jstDay, missingChecks, utcDay, type DeviceRow } from "./monitor";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
-import { dateTimeText, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind } from "./text";
+import { closedMessage, dateTimeText, honorific, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind } from "./text";
 import type { AgentEvent, BackupRow, BackupV1, Deps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
@@ -277,20 +277,26 @@ export class Core extends DurableObject<Env> {
     const e = find(); // 名前を待つ間に状態が変わりうるので読み直す
     if (!e) return null;
     const now = this.deps.now();
-    this.ctx.storage.transactionSync(() => {
+    return this.ctx.storage.transactionSync(() => {
       const added = this.sql.exec(
         "INSERT OR IGNORE INTO replies(webhook_event_id, event_id, contact_id, name, label, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
         ev.webhookEventId, e.id, e.contact_id, name, reply.label, now).toArray();
-      if (!added.length) return; // LINE が同じ返答を送り直した
+      if (!added.length) return null; // LINE が同じ返答を送り直した
       this.sql.exec("UPDATE events SET state='replied', ended_at=COALESCE(ended_at, ?), next_step_at=NULL WHERE id=?", now, e.id);
       this.cancelPending(e.id);
-      const body = JSON.stringify(shareMessage(textOf(e), replyText(name, reply.label)));
-      for (const t of this.all<{ contact_id: string; tier: Tier }>(
-        "SELECT DISTINCT contact_id, tier FROM deliveries WHERE event_id=? AND status='accepted' AND kind<>'share' AND contact_id<>?", e.id, e.contact_id)) {
-        this.insertDelivery(e.id, t.contact_id, "share", t.tier, body);
-      }
+      const message = shareMessage(textOf(e), replyText(name, reply.label));
+      this.share(e.id, message, e.contact_id);
+      // 返答元のトークには、通数に数えられない応答メッセージで流す
+      return `${message.text}\n${honorific(e.call_name)}の端末にも表示します`;
     });
-    return null;
+  }
+
+  /** 通知を受け取った連絡先に、対応状況を知らせる */
+  private share(eventId: string, message: object, exceptContact = ""): void {
+    for (const t of this.all<{ contact_id: string; tier: Tier }>(
+      "SELECT DISTINCT contact_id, tier FROM deliveries WHERE event_id=? AND status='accepted' AND kind<>'share' AND contact_id<>?", eventId, exceptContact)) {
+      this.insertDelivery(eventId, t.contact_id, "share", t.tier, JSON.stringify(message));
+    }
   }
 
   /** 連絡先を登録するための 1 回限りの番号を作る */
@@ -473,8 +479,12 @@ export class Core extends DurableObject<Env> {
   async closeEvent(id: string): Promise<AdminResult> {
     const e = this.eventRow(id);
     if (!e) return "not_found";
-    this.sql.exec("UPDATE events SET state='closed', ended_at=COALESCE(ended_at, ?), next_step_at=NULL WHERE id=?", this.deps.now(), id);
-    this.cancelPending(id);
+    if (e.state === "closed") return "ok";
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE events SET state='closed', ended_at=COALESCE(ended_at, ?), next_step_at=NULL WHERE id=?", this.deps.now(), id);
+      this.cancelPending(id);
+      this.share(id, closedMessage(textOf(e)));
+    });
     await this.reschedule();
     return "ok";
   }

@@ -43,6 +43,20 @@ describe("返答", () => {
     expect(v.replies).toEqual([{ text: "太郎さんが向かいます", at: "2036-12-26T21:14:06+09:00" }]);
   });
 
+  it("返答するたびに、同じグループへ対応状況を流す (通数に数えられない応答メッセージ)", async () => {
+    await pressed();
+    ctx.http.calls = [];
+    await say("確認しました #1", group("G1", "U1"), "W1");
+    await say("確認しました #1", group("G1", "U1"), "W1"); // LINE の再送では繰り返さない
+    await say("向かいます #1", group("G1", "U2"), "W2");
+    expect(answers()).toEqual([
+      "太郎さんが確認しました\n(お母さんの通知 #1)\nお母さんの端末にも表示します",
+      "花子さんが向かいます\n(お母さんの通知 #1)\nお母さんの端末にも表示します",
+    ]);
+    await at(1);
+    expect(ctx.http.pushes).toHaveLength(0);
+  });
+
   it("返答後は再通知しない", async () => {
     await pressed(["G1"], ["G2"]);
     await say("確認しました #1", group("G1"));

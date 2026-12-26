@@ -123,8 +123,20 @@ describe("通知の操作", () => {
     expect((await admin(`/events/${input.event_id}/close`, {})).status).toBe(200);
     ctx.http.calls = [];
     await runUntil(ctx, T0 + 120 * MINUTE);
-    expect(ctx.http.calls).toHaveLength(0);
+    // 通知を受け取った連絡先にだけ、対応済みになったことを 1 回知らせる
+    expect(ctx.http.calls.map((c) => [c.body.to, c.body.messages[0].text])).toEqual([["G1", "お母さんの通知 #1 は対応済みになりました"]]);
     expect((await ctx.stub.getEvent(d.id, input.event_id))?.state).toBe("closed");
+  });
+
+  it("対応済みを 2 回押しても、知らせるのは 1 回", async () => {
+    const d = await seedHome(ctx, ["G1"]);
+    const input = eventInput();
+    await ctx.stub.createEvent(d.id, input);
+    await runUntil(ctx, T0 + 1000);
+    ctx.http.calls = [];
+    for (let i = 0; i < 2; i++) expect((await admin(`/events/${input.event_id}/close`, {})).status).toBe(200);
+    await runUntil(ctx, T0 + MINUTE);
+    expect(ctx.http.pushes).toHaveLength(1);
   });
 
   it("管理画面からの訓練は【訓練】で始まり、履歴でも区別できる", async () => {

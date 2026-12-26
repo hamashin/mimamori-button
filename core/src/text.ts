@@ -54,7 +54,11 @@ export function replyText(name: string, label: string): string {
   return `${honorific(shorten(name))}が${label}`;
 }
 
-export function shareMessage(e: EventText, reply: string): object {
+export function closedMessage(e: EventText): object {
+  return { type: "text", text: `${e.drill ? "【訓練】" : ""}${shorten(e.callName)}の通知 #${e.number} は対応済みになりました` };
+}
+
+export function shareMessage(e: EventText, reply: string): { type: "text"; text: string } {
   return { type: "text", text: `${e.drill ? "【訓練】" : ""}${reply}\n(${shorten(e.callName)}の通知 #${e.number})` };
 }
 
