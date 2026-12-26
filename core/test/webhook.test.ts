@@ -141,6 +141,67 @@ describe("返答", () => {
   });
 });
 
+describe("端末の状態を尋ねる", () => {
+  const checked = (id: string, at: number) => sqlOf(ctx.stub, "UPDATE devices SET last_check_at=? WHERE id=?", at, id);
+  const DAY = 24 * 60 * MINUTE;
+  const NOTE = "\n点検は 1 日 1 回です。その後に切れた場合は、次の点検まで分かりません";
+
+  it.each(["状態", "接続状態", "端末の状態は？", "接続状況を教えて", "状態を確認", " 状態? "])("「%s」に、最後の点検の結果を応答する (通数に数えられない)", async (text) => {
+    const d = await seedHome(ctx, ["G1"]);
+    await checked(d.id, T0 - 60 * MINUTE);
+    await say(text, group("G1"));
+    expect(answers()).toEqual([`お母さんの端末: 正常 (最後の点検 12月26日(金) 20:14)${NOTE}`]);
+    expect(ctx.http.pushes).toHaveLength(0);
+  });
+
+  it("点検が途切れた、まだない、停止中の端末を区別する", async () => {
+    const old = await seedHome(ctx, ["G1"], [], "父");
+    const none = await seedDevice(ctx, "母");
+    const off = await seedDevice(ctx, "祖母");
+    for (const d of [none, off]) await seedRoute(ctx, d.id, "con_G1", "backup");
+    await checked(old.id, T0 - DAY);
+    await sqlOf(ctx.stub, "UPDATE devices SET enabled=0 WHERE id=?", off.id);
+    await say("状態", group("G1"));
+    expect(answers()[0]!.split("\n").slice(0, 3).sort()).toEqual([
+      "父さんの端末: 点検が届いていません (最後の点検 12月25日(木) 21:14)",
+      "母さんの端末: まだ点検がありません",
+      "祖母さんの端末: 停止中です。ボタンを押しても通知されません",
+    ].sort());
+  });
+
+  it("朝の期限までは、前の日の点検があれば正常とみなす", async () => {
+    const d = await seedHome(ctx, ["G1"]);
+    await checked(d.id, T0 - 60 * MINUTE);
+    ctx.clock.now = Date.parse("2036-12-27T10:59:00+09:00");
+    await say("状態", group("G1"));
+    ctx.clock.now = Date.parse("2036-12-27T11:00:00+09:00");
+    await say("状態", group("G1"));
+    expect(answers().map((a) => /端末: (\S+)/.exec(a)![1])).toEqual(["正常", "点検が届いていません"]);
+  });
+
+  it("別の家の端末は見せず、登録していない相手には応答しない", async () => {
+    await seedHome(ctx, ["G1"]);
+    await seedHome(ctx, ["G9"], [], "お義母さん");
+    await say("状態", group("G9"));
+    await say("状態", group("G404"));
+    expect(answers()).toHaveLength(1);
+    expect(answers()[0]).toContain("お義母さん");
+    expect(answers()[0]).not.toContain("お母さん");
+  });
+
+  it("通知先になっていない連絡先には、端末がないと応答する", async () => {
+    await seedContact(ctx, "G1");
+    await say("状態", group("G1"));
+    expect(answers()).toEqual(["このトークに通知する端末はありません"]);
+  });
+
+  it("状態という語を含むだけの雑談には応答しない", async () => {
+    await seedHome(ctx, ["G1"]);
+    for (const t of ["今日の体の状態はいいよ", "状態が悪いらしい", "道路状況"]) await say(t, group("G1"));
+    expect(ctx.http.calls).toHaveLength(0);
+  });
+});
+
 describe("連絡先の登録", () => {
   it("登録番号でグループが連絡先になり、宛先は暗号化されている", async () => {
     const { code } = await ctx.stub.createEnrollCode("親族グループ");

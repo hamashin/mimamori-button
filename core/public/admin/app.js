@@ -33,12 +33,13 @@ const RESULTS = { accepted: "送信済み", pending: "送信待ち", failed: "�
 const isOpen = (e) => e.state === "sending" || e.state === "notified";
 
 /** 入力の窓を開く。onOk が値を返したら、その内容を続けて表示する */
-function openDialog({ title, body, ok, onOk }) {
+function openDialog({ title, body, ok, onOk, danger = false }) {
   $("dialog-title").textContent = title;
   $("dialog-body").replaceChildren(...body);
   $("dialog-error").textContent = "";
   $("dialog-ok").hidden = !ok;
   $("dialog-ok").textContent = ok ?? "";
+  $("dialog-ok").className = danger ? "alarm" : "";
   $("dialog").querySelector("form").onsubmit = async (ev) => {
     ev.preventDefault();
     $("dialog-ok").disabled = true;
@@ -88,7 +89,7 @@ function routesDialog(device, contacts) {
 
 function drillDialog(device) {
   openDialog({
-    title: "訓練の通知を送る", ok: "訓練を送る",
+    title: "訓練の通知を送る", ok: "訓練を送る", danger: true,
     body: [h("p", {}, `「${device.name}」の主な連絡先に、「【訓練】」と付けた通知を送ります。LINE の通数を使います。`)],
     onOk: () => api(`/devices/${device.id}/drill`, "POST", {}).then(() => null),
   });
@@ -184,7 +185,7 @@ function render(s) {
     h("div", {}, h("p", {}, h("strong", {}, d.name), ` (${d.call_name})`),
       h("p", { className: "sub" }, `主な連絡先: ${tier(d, "primary")} / 予備: ${tier(d, "backup")}`),
       h("p", { className: "sub" }, `最後の点検: ${when(d.last_check_at)}${d.last_check ? `、電波 ${d.last_check.rssi} dBm、版 ${d.last_check.firmware}` : ""}`)),
-    h("div", { className: "actions" }, button("通知先", () => routesDialog(d, s.contacts)), d.enabled && button("訓練", () => drillDialog(d)), button("変更", () => editDialog("devices", d)))))
+    h("div", { className: "actions" }, button("通知先", () => routesDialog(d, s.contacts)), d.enabled && button("訓練", () => drillDialog(d), "quiet red"), button("変更", () => editDialog("devices", d)))))
     : [empty("端末はまだありません。先に連絡先を追加してから、端末を追加してください。")]));
 
   $("contacts").replaceChildren(...(s.contacts.length ? s.contacts.map((c) => h("li", { className: c.enabled ? "" : "off" },
