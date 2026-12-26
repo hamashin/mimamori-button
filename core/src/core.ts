@@ -3,9 +3,9 @@ import { loadConfig, type Config } from "./config";
 import { decrypt, parseBearer, verifyToken } from "./crypto";
 import { LineClient } from "./line";
 import { migrate } from "./migrations";
-import { resolvePressedAt, retryDelayMs } from "./schedule";
+import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
 import { dateTimeText, lineMessage, replyText, type EventText, type NoticeKind } from "./text";
-import type { Deps, Env, EventState, EventView, Tier } from "./types";
+import type { Deps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
 const HOUR = 3600 * SECOND;
@@ -14,6 +14,8 @@ const DELIVERY_BATCH = 20; // 1 回のアラームで送る数。無料枠の外
 const NOTICE_BATCH = 10;
 const NOTICE_ATTEMPTS_MAX = 10;
 const DELIVERY_LIFETIME = 23 * HOUR; // LINE の再試行キーの有効期間 24 時間を超えない
+const DRILL_LIFETIME = 30 * MINUTE;
+const NUDGE_INTERVAL = MINUTE;
 const TROUBLE_ATTEMPTS = 2; // この回数失敗したら管理者へ知らせる
 
 export interface CreateEventInput { event_id: string; pressed_at: number | null; elapsed_ms: number | null; drill: boolean }
@@ -70,11 +72,12 @@ export class Core extends DurableObject<Env> {
 
     const now = this.deps.now();
     const pressed = resolvePressedAt(input.pressed_at, input.elapsed_ms, now);
+    const firstStepAt = input.drill ? now + DRILL_LIFETIME : (nextStep(this.config.renotify, 0, now)?.at ?? null);
     const event = this.ctx.storage.transactionSync(() => {
       this.sql.exec(
-        `INSERT INTO events(id, device_id, call_name, drill, pressed_at, time_estimated, received_at, state)
-         SELECT ?, id, call_name, ?, ?, ?, ?, 'sending' FROM devices WHERE id=?`,
-        input.event_id, input.drill ? 1 : 0, pressed.at, pressed.estimated ? 1 : 0, now, deviceId);
+        `INSERT INTO events(id, device_id, call_name, drill, pressed_at, time_estimated, received_at, state, next_step_at)
+         SELECT ?, id, call_name, ?, ?, ?, ?, 'sending', ? FROM devices WHERE id=?`,
+        input.event_id, input.drill ? 1 : 0, pressed.at, pressed.estimated ? 1 : 0, now, firstStepAt, deviceId);
       const row = this.eventRow(input.event_id)!;
       if (!this.enqueue(row, "first", "primary")) this.trouble(row, "この端末には有効な通知先がありません");
       return row;
@@ -86,6 +89,46 @@ export class Core extends DurableObject<Env> {
   async getEvent(deviceId: string, eventId: string): Promise<EventView | null> {
     const row = this.eventRow(eventId);
     return row?.device_id === deviceId ? this.view(row) : null;
+  }
+
+  /** 返答待ちの間に、もう一度ボタンが押された */
+  async nudge(deviceId: string, eventId: string): Promise<{ status: 202 | 404 | 409 | 429; view?: EventView }> {
+    const e = this.eventRow(eventId);
+    if (e?.device_id !== deviceId) return { status: 404 };
+    if (e.drill || (e.state !== "sending" && e.state !== "notified")) return { status: 409 };
+    const now = this.deps.now();
+    if (e.last_nudge_at !== null && now - e.last_nudge_at < NUDGE_INTERVAL) return { status: 429 };
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("UPDATE events SET last_nudge_at=? WHERE id=?", now, e.id);
+      this.enqueue(e, "nudge", backupIncluded(this.config.renotify, e.received_at, now) ? "all" : "primary");
+    });
+    await this.reschedule();
+    return { status: 202, view: this.view(e) };
+  }
+
+  /** 時刻の来た再通知を実行する。何段階も過ぎていたら、最後の 1 つだけを行う */
+  private runSteps(now: number): void {
+    const steps = this.config.renotify;
+    for (const e of this.all<EventRow>("SELECT * FROM events WHERE next_step_at <= ?", now)) {
+      this.ctx.storage.transactionSync(() => {
+        if (e.drill) {
+          this.sql.exec("UPDATE events SET state='closed', ended_at=?, next_step_at=NULL WHERE id=?", now, e.id);
+          this.cancelPending(e.id);
+          return;
+        }
+        let step = e.step;
+        let scope: Scope | null = null;
+        for (let s = nextStep(steps, step, e.received_at); s && s.at <= now; s = nextStep(steps, ++step, e.received_at)) scope = s.scope;
+        if (scope) this.enqueue(e, "renotify", scope);
+        const next = nextStep(steps, step, e.received_at);
+        this.sql.exec("UPDATE events SET step=?, next_step_at=? WHERE id=?", step, next?.at ?? null, e.id);
+        if (!next) this.insertNotice(`event:${e.id}:unanswered`, `【緊急】${e.call_name}の通知 #${e.number} (${dateTimeText(e.pressed_at)}) に、まだ誰からも返答がありません`);
+      });
+    }
+  }
+
+  private cancelPending(eventId: string): void {
+    this.sql.exec("UPDATE deliveries SET status='cancelled' WHERE event_id=? AND status='pending'", eventId);
   }
 
   private eventRow(id: string): EventRow | undefined {
@@ -102,13 +145,22 @@ export class Core extends DurableObject<Env> {
 
   // ---- LINE の送信 ----
 
-  /** 連絡先ごとに送信待ちを作り、宛先の数を返す */
-  private enqueue(e: EventRow, kind: Exclude<NoticeKind, "share">, scope: "primary" | "all"): number {
-    const targets = this.all<{ contact_id: string; tier: Tier }>(
-      `SELECT r.contact_id, r.tier FROM routes r JOIN contacts c ON c.id = r.contact_id
-       WHERE r.device_id=? AND c.enabled=1 AND (r.tier='primary' OR ?='all')`, e.device_id, scope);
-    const body = JSON.stringify(lineMessage(textOf(e), kind, this.config.replyLabels));
-    for (const t of targets) this.insertDelivery(e.id, t.contact_id, kind, t.tier, body);
+  /**
+   * 連絡先ごとに送信待ちを作り、宛先の数を返す。
+   * まだ届けられていない分が残る宛先には足さない。LINE の復旧時に同じ知らせが何通も届くのを防ぐ。
+   */
+  private enqueue(e: EventRow, kind: Exclude<NoticeKind, "share">, scope: Scope): number {
+    const targets = this.all<{ contact_id: string; tier: Tier; sent: number; waiting: number }>(
+      `SELECT r.contact_id, r.tier,
+         EXISTS(SELECT 1 FROM deliveries d WHERE d.event_id=? AND d.contact_id=r.contact_id) AS sent,
+         EXISTS(SELECT 1 FROM deliveries d WHERE d.event_id=? AND d.contact_id=r.contact_id AND d.status='pending') AS waiting
+       FROM routes r JOIN contacts c ON c.id = r.contact_id
+       WHERE r.device_id=? AND c.enabled=1 AND (r.tier='primary' OR ?='all')`, e.id, e.id, e.device_id, scope);
+    for (const t of targets) {
+      if (t.waiting) continue;
+      const actual = kind === "renotify" && !t.sent ? "first" : kind; // 初めて受け取る人に「再通知」とは書かない
+      this.insertDelivery(e.id, t.contact_id, actual, t.tier, JSON.stringify(lineMessage(textOf(e), actual, this.config.replyLabels)));
+    }
     return targets.length;
   }
 
@@ -194,6 +246,7 @@ export class Core extends DurableObject<Env> {
   override async alarm(): Promise<void> {
     try {
       const now = this.deps.now();
+      this.runSteps(now);
       await Promise.all(this.claimDue(now).map((d) => this.deliver(d)));
       await this.sendNotices(now);
       await this.reschedule();
@@ -204,7 +257,7 @@ export class Core extends DurableObject<Env> {
     }
   }
 
-  /** 送信待ちと管理者への通知のうち、最も早い時刻にアラームを合わせる */
+  /** 送信待ち、再通知、管理者への通知のうち、最も早い時刻にアラームを合わせる */
   private async reschedule(): Promise<void> {
     const { at } = this.sql.exec<{ at: number | null }>(
       `SELECT MIN(at) AS at FROM (

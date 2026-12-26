@@ -58,4 +58,9 @@ app.get("/v1/events/:id", async (c) => {
   return view ? c.json(view) : c.json({ error: "not_found" }, 404);
 });
 
+app.post("/v1/events/:id/nudge", async (c) => {
+  const { status, view } = await coreStub(c.env).nudge(c.get("deviceId"), c.req.param("id").toLowerCase());
+  return view ? c.json(view, 202) : c.json({ error: { 202: "", 404: "not_found", 409: "not_open", 429: "too_soon" }[status] }, status);
+});
+
 export default app;
