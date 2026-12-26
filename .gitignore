@@ -1,0 +1,10 @@
+node_modules/
+.wrangler/
+.cloudflare/
+dist/
+.env
+.env.*
+!.env.sample
+.dev.vars*
+.superpowers/
+.pio/

@@ -1,0 +1,23 @@
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import { defineConfig } from "vitest/config";
+
+// 試験用の値。実在する鍵や宛先ではない
+const bindings = {
+  LINE_CHANNEL_ACCESS_TOKEN: "test-line-token",
+  LINE_CHANNEL_SECRET: "test-line-secret",
+  ENCRYPTION_KEY: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=",
+  ADMIN_WEBHOOK_URL: "https://admin.example.com/hook",
+  ACCESS_TEAM_DOMAIN: "team.example.com",
+  ACCESS_AUD: "test-aud",
+  RENOTIFY_SCHEDULE: "3:primary,6:primary,9:primary,10:all,20:all,30:all",
+  REPLY_LABELS: "確認しました,電話します,向かいます",
+  LINE_QUOTA_WARN: "150",
+  REQUEST_WARN: "50000",
+  CHECK_DEADLINE_HOUR: "11",
+  AGENT_SILENT_MINUTES: "15",
+  RETENTION_DAYS: "365",
+};
+
+export default defineConfig({
+  plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" }, miniflare: { bindings } })],
+});
