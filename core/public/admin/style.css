@@ -31,6 +31,11 @@ dt { color: var(--sub); } dd { margin: 0; }
 .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 0; }
 section > .actions { margin-top: .75rem; }
 button { font: inherit; white-space: nowrap; min-height: 44px; padding: .35rem 1rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); cursor: pointer; }
+h3 { font-size: 1rem; font-weight: 600; margin: 1rem 0 0; }
+h3 + .sub { margin: 0; }
+.icons { list-style: none; display: flex; flex-wrap: wrap; gap: 1rem; margin: .5rem 0 0; padding: 0; }
+.icons a { display: grid; justify-items: center; gap: .25rem; font-size: .9rem; }
+.icons img { display: block; border-radius: 50%; }
 button.quiet { background: transparent; color: var(--accent); }
 button.red { color: var(--alarm); border-color: var(--alarm); }
 button.alarm { background: var(--alarm); border-color: var(--alarm); color: light-dark(#fff, #2a0f0d); }
