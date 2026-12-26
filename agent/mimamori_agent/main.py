@@ -9,6 +9,7 @@ import logging
 import os
 import re
 import signal
+import sys
 import threading
 import time
 import urllib.error
@@ -110,6 +111,14 @@ class Agent:
             self._core.failed(str(e))  # 返答を確認できるまで、今の読み上げを続ける
             return
         self._core.ok()
+
+    def check_core(self) -> str:
+        """導入時に、鍵とつながりを 1 回だけ確かめる。つながれば空、だめなら理由を返す。"""
+        try:
+            request(f"{self._c.core_url}/v1/agent/open-events", self._c.bearer)
+        except Failed as e:
+            return str(e)
+        return ""
 
     # ---- 読み上げ ----
 
@@ -224,6 +233,8 @@ def main() -> None:
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stop.set())
     config = load(os.environ)
+    if "--check" in sys.argv[1:]:
+        sys.exit(Agent(config).check_core() or 0)
     log.info("開始しました (読み上げ: %s)", "あり" if config.say_url else "なし")
     Agent(config).run(stop)
 

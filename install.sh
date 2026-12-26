@@ -125,6 +125,8 @@ install_agent() {
     command -v systemctl > /dev/null || die "systemd のある Linux で実行してください"
     prepare_env
     check_required docs/setup-agent.md "${AGENT_REQUIRED[@]}"
+    [[ "$(value AGENT_BEARER)" =~ ^agt_[A-Za-z0-9_-]{12}\.[A-Za-z0-9_-]{43}$ ]] \
+        || die ".env の AGENT_BEARER が連携の鍵ではありません。管理画面の「ホームラボを追加」で出る、agt_ で始まる 60 文字を書いてください"
     [ -z "$(value AGENT_SAY_URL)" ] || check_required docs/setup-agent.md AGENT_SAY_TOKEN
 
     local limit rc=0 unit="$UNIT_DIR/mimamori-agent.container"
@@ -146,6 +148,8 @@ install_agent() {
     local i
     for ((i = 0; i < VERIFY_TRIES; i++)); do
         if podman exec mimamori-agent python -m mimamori_agent.healthcheck > /dev/null 2>&1; then
+            podman exec mimamori-agent python -m mimamori_agent.main --check \
+                || die "起動しましたが、コアにつながりません。.env の AGENT_BEARER と CORE_HOSTNAME を確かめてください"
             echo "動いています。管理画面の「ホームラボ・控え」に接続の時刻が出ることを確かめてください"
             return
         fi

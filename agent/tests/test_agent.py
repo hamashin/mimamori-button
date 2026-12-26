@@ -193,6 +193,13 @@ class AgentTest(unittest.TestCase):
         (self.dir / "alive").write_text("")
         self.assertFalse(healthcheck.evaluate(self.dir / "alive", time.time() + 121)[0])
 
+    def test_つながるかを1回だけ確かめ_鍵は示さない(self):
+        self.assertEqual(self.agent.check_core(), "")
+        self.fake.status["/v1/agent/open-events"] = 401
+        reason = self.agent.check_core()
+        self.assertIn("401", reason)
+        self.assertNotIn("agt_x.key", reason)
+
 
 class ConfigTest(unittest.TestCase):
     def test_足りない項目を示し_値は示さない(self):
