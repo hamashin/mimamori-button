@@ -166,3 +166,12 @@ describe("通知の操作", () => {
     expect(await ctx.stub.authenticate(d.auth, "device")).toBe(d.id);
   });
 });
+
+describe("アイコンの公開", () => {
+  it("ほかのサイトのリンク集に出せるように、アイコンだけはログインなしで返す", async () => {
+    const res = await call("/icon.png");
+    expect([res.status, res.headers.get("content-type")]).toEqual([200, "image/png"]);
+    await res.body?.cancel();
+    expect((await call("/admin/line-icon-green.png")).status).toBe(403);
+  });
+});
