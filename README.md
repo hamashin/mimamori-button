@@ -37,6 +37,8 @@ LINE や Cloudflare の契約がなくても、パソコンだけで動かせま
 ./install.sh core
 ```
 
+導入を AI に任せるときは、[docs/setup-with-ai.md](docs/setup-with-ai.md) のプロンプトを使えます。
+
 M5StickS3 への書き込みは [docs/setup-firmware.md](docs/setup-firmware.md) にあります。
 
 自宅のサーバーで読み上げやバックアップを使う場合は、[docs/setup-agent.md](docs/setup-agent.md) に進んでください。

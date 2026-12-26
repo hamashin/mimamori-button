@@ -53,6 +53,15 @@ KEY1="$(val ENCRYPTION_KEY)"; run
 ok "2 回目に暗号鍵が変わらない" '[ "$(val ENCRYPTION_KEY)" = "$KEY1" ]'
 ok "2 回目に項目が重複しない" '[ -z "$(grep -oE "^[A-Z_]+=" "$W/.env" | sort | uniq -d)" ]'
 
+setup; fill; SECRET="$(printf 'a%.0s' {1..32})"; TOKEN="$(printf 'B/%.0s' {1..80})="
+fill_env() { ENV_FILE="$W/.env" "$ROOT/bin/fill_env.sh" "$@" > "$W/out.txt" 2>&1; RC=$?; }
+fill_env CORE_HOSTNAME=new.example.com < <(printf '%s\n' short "$SECRET" "$TOKEN" "")
+ok "fill_env: 値を保存し、形式の違う値は聞き直す" '[ $RC -eq 0 ] && [ "$(val LINE_CHANNEL_SECRET)" = "$SECRET" ] && [ "$(val LINE_CHANNEL_ACCESS_TOKEN)" = "$TOKEN" ] && [ "$(val CORE_HOSTNAME)" = new.example.com ]'
+ok "fill_env: 空のまま Enter なら変えない" '[ "$(val ADMIN_WEBHOOK_URL)" = https://hooks.example.com/T/B ]'
+ok "fill_env: 値を表示せず、権限を 600 にする" '! grep -qE "$SECRET|$TOKEN" "$W/out.txt" && [ "$(mode "$W/.env")" = "-rw-------" ]'
+fill_env LINE_CHANNEL_SECRET=x < /dev/null
+ok "fill_env: 秘密の項目は引数で受け付けない" '[ $RC -eq 2 ] && [ "$(val LINE_CHANNEL_SECRET)" = "$SECRET" ]'
+
 setup; fill; cp "$W/.env" "$W/before"; run
 ok "成功する" '[ $RC -eq 0 ]'
 ok "既存の値を変えず、末尾に足すだけ" '[ "$(head -n "$(wc -l < "$W/before")" "$W/.env")" = "$(cat "$W/before")" ] && [ "$(val LINE_QUOTA_WARN)" = 99 ]'
