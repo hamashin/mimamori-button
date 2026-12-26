@@ -1,0 +1,156 @@
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { call, eventInput, MINUTE, runUntil, seedContact, seedHome, setupCore, sqlOf, T0, type Ctx } from "./helpers";
+
+let ctx: Ctx;
+let key: CryptoKey, otherKey: CryptoKey, jwks: object;
+beforeAll(async () => {
+  const pair = await generateKeyPair("RS256");
+  key = pair.privateKey;
+  otherKey = (await generateKeyPair("RS256")).privateKey;
+  jwks = { keys: [{ ...(await exportJWK(pair.publicKey)), kid: "k1", alg: "RS256", use: "sig" }] };
+});
+beforeEach(async () => {
+  ctx = await setupCore();
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    expect(new Request(input as RequestInfo).url).toBe("https://team.example.com/cdn-cgi/access/certs");
+    return Response.json(jwks);
+  });
+  return () => vi.restoreAllMocks();
+});
+
+function jwt(over: { aud?: string; iss?: string; exp?: string; signer?: CryptoKey } = {}) {
+  return new SignJWT({ email: "admin@example.com" }).setProtectedHeader({ alg: "RS256", kid: "k1" })
+    .setIssuer(over.iss ?? "https://team.example.com").setAudience(over.aud ?? "test-aud").setIssuedAt()
+    .setExpirationTime(over.exp ?? "1h").sign(over.signer ?? key);
+}
+async function admin(path: string, body?: unknown, method?: string, headers: Record<string, string> = {}) {
+  return call(`/admin/api${path}`, {
+    method, body, headers: { "cf-access-jwt-assertion": await jwt(), origin: "https://core.example.com", ...headers },
+  });
+}
+const state = async () => (await (await admin("/state")).json()) as any;
+
+describe("管理画面の保護", () => {
+  it.each(["/admin", "/admin/", "/admin/app.js", "/admin/api/state"])("Access の署名がない %s は 403", async (path) =>
+    expect((await call(path)).status).toBe(403));
+
+  it("宛先違い・発行元違い・期限切れ・別の鍵の署名は 403、正しい署名は 200", async () => {
+    const bad = [await jwt({ aud: "x" }), await jwt({ iss: "https://evil.example.com" }), await jwt({ exp: "-1m" }), await jwt({ signer: otherKey }), "a.b.c"];
+    for (const token of bad) expect((await call("/admin/api/state", { headers: { "cf-access-jwt-assertion": token } })).status).toBe(403);
+    expect((await admin("/state")).status).toBe(200);
+  });
+
+  it("別のサイトからの変更は 403", async () => {
+    for (const origin of ["https://evil.example.com", "null", ""]) {
+      expect((await admin("/devices", { name: "a", call_name: "b" }, "POST", { origin })).status).toBe(403);
+    }
+    expect(await sqlOf(ctx.stub, "SELECT id FROM devices")).toHaveLength(0);
+  });
+});
+
+describe("端末と連絡先", () => {
+  it("端末の鍵は登録時だけ返り、そのまま使える。一覧には出ない", async () => {
+    const res = await admin("/devices", { name: "実家の居間", call_name: "お母さん" });
+    expect(res.status).toBe(201);
+    const { id, bearer } = (await res.json()) as any;
+    expect(await ctx.stub.authenticate(`Bearer ${bearer}`, "device")).toBe(id);
+    const s = await state();
+    expect(s.devices[0]).toMatchObject({ id, name: "実家の居間", call_name: "お母さん", enabled: true, routes: [], last_check_at: null });
+    expect(JSON.stringify(s)).not.toMatch(/salt|hash|dest/);
+    expect(JSON.stringify(s)).not.toContain(bearer.split(".")[1]);
+  });
+
+  it("ホームラボの鍵も発行できる", async () => {
+    const { id, bearer } = (await (await admin("/agents", { name: "ホームラボ" })).json()) as any;
+    expect(await ctx.stub.authenticate(`Bearer ${bearer}`, "agent")).toBe(id);
+  });
+
+  it("通知先を置き換える", async () => {
+    const d = await seedHome(ctx, ["G1"]);
+    const c = await seedContact(ctx, "G2");
+    expect((await admin(`/devices/${d.id}/routes`, [{ contact_id: "con_G1", tier: "backup" }, { contact_id: c, tier: "primary" }], "PUT")).status).toBe(200);
+    expect((await state()).devices[0].routes).toEqual([{ contact_id: "con_G1", tier: "backup" }, { contact_id: "con_G2", tier: "primary" }]);
+  });
+
+  it("主な連絡先が 0 件になる変更は 400 で、元のまま残る", async () => {
+    const d = await seedHome(ctx, ["G1"], ["G2"]);
+    expect((await admin(`/devices/${d.id}/routes`, [], "PUT")).status).toBe(400);
+    expect((await admin(`/devices/${d.id}/routes`, [{ contact_id: "con_G2", tier: "backup" }], "PUT")).status).toBe(400);
+    expect((await admin("/contacts/con_G1", { enabled: false }, "PATCH")).status).toBe(400);
+    expect((await admin("/contacts/con_G2", { enabled: false }, "PATCH")).status).toBe(200);
+    const s = await state();
+    expect(s.devices[0].routes).toHaveLength(2);
+    expect(s.contacts.map((c: any) => c.enabled)).toEqual([true, false]);
+  });
+
+  it("名前と有効・無効を変える。無効にした端末は使えない", async () => {
+    const d = await seedHome(ctx, ["G1"]);
+    expect((await admin(`/devices/${d.id}`, { name: "寝室", enabled: false }, "PATCH")).status).toBe(200);
+    expect((await state()).devices[0]).toMatchObject({ name: "寝室", call_name: "お母さん", enabled: false });
+    expect(await ctx.stub.authenticate(d.auth, "device")).toBeNull();
+  });
+
+  it.each([
+    ["POST", "/devices", { name: "", call_name: "a" }], ["POST", "/devices", { name: "a" }], ["POST", "/agents", { name: "あ".repeat(51) }],
+    ["PUT", "/devices/X/routes", [{ contact_id: "con_none", tier: "primary" }]], ["PUT", "/devices/X/routes", [{ contact_id: "con_G1", tier: "vip" }]],
+    ["PUT", "/devices/X/routes", [{ contact_id: "con_G1", tier: "primary" }, { contact_id: "con_G1", tier: "backup" }]],
+    ["PATCH", "/devices/X", { enabled: "no" }], ["PATCH", "/devices/X", {}], ["PATCH", "/devices/X", { salt: "x" }],
+  ])("%s %s %j は 400", async (method, path, body) => {
+    const d = await seedHome(ctx, ["G1"]);
+    expect((await admin(path.replace("X", d.id), body, method)).status).toBe(400);
+  });
+
+  it("存在しない端末は 404", async () => {
+    expect((await admin("/devices/dev_none", { name: "a" }, "PATCH")).status).toBe(404);
+    expect((await admin("/devices/dev_none/drill", {})).status).toBe(404);
+    expect((await admin("/events/none/close", {})).status).toBe(404);
+  });
+
+  it("登録番号を発行する", async () => {
+    const r = (await (await admin("/enroll-codes", { name: "親族グループ" })).json()) as any;
+    expect(r.code).toMatch(/^\d{8}$/);
+    expect(r.expires_at).toBe("2036-12-26T21:24:00+09:00");
+  });
+});
+
+describe("通知の操作", () => {
+  it("対応済みにすると再通知が止まり、closed になる", async () => {
+    const d = await seedHome(ctx, ["G1"], ["G2"]);
+    const input = eventInput();
+    await ctx.stub.createEvent(d.id, input);
+    await runUntil(ctx, T0 + MINUTE);
+    expect((await admin(`/events/${input.event_id}/close`, {})).status).toBe(200);
+    ctx.http.calls = [];
+    await runUntil(ctx, T0 + 120 * MINUTE);
+    expect(ctx.http.calls).toHaveLength(0);
+    expect((await ctx.stub.getEvent(d.id, input.event_id))?.state).toBe("closed");
+  });
+
+  it("管理画面からの訓練は【訓練】で始まり、履歴でも区別できる", async () => {
+    const d = await seedHome(ctx, ["G1"]);
+    expect((await admin(`/devices/${d.id}/drill`, {})).status).toBe(202);
+    await runUntil(ctx, T0 + 1000);
+    expect(ctx.http.pushes[0]!.body.messages[0].template.text).toMatch(/^【訓練】/);
+    expect((await state()).events[0]).toMatchObject({
+      number: 1, drill: true, call_name: "お母さん", state: "notified",
+      deliveries: [{ contact: "G1", kind: "first", status: "accepted", error: null, attempts: 1 }],
+    });
+  });
+
+  it("履歴は新しい順に 50 件まで", async () => {
+    const d = await seedHome(ctx, ["G1"]);
+    for (let i = 0; i < 52; i++) await ctx.stub.createEvent(d.id, eventInput());
+    const { events } = await state();
+    expect([events.length, events[0].number, events[49].number]).toEqual([50, 52, 3]);
+  });
+
+  it("書き出しと復元", async () => {
+    const d = await seedHome(ctx, ["G1"]);
+    const backup = await (await admin("/backup")).json();
+    expect((await admin("/restore", { backup })).status).toBe(409);
+    expect((await admin("/restore", { backup: {}, replace: true })).status).toBe(400);
+    expect((await admin("/restore", { backup, replace: true })).status).toBe(200);
+    expect(await ctx.stub.authenticate(d.auth, "device")).toBe(d.id);
+  });
+});

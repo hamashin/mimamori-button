@@ -1,0 +1,17 @@
+{
+  // アカウントなしで全体を試すための設定。手元専用で、配置しない (npm run demo)
+  "name": "mimamori-demo-local-only",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-25",
+  "workers_dev": false,
+  "durable_objects": { "bindings": [{ "name": "CORE", "class_name": "Core" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Core"] }],
+  "assets": { "directory": "../public", "binding": "ASSETS", "run_worker_first": true },
+  "vars": {
+    "LINE_CHANNEL_ACCESS_TOKEN": "demo", "LINE_CHANNEL_SECRET": "demo",
+    "ENCRYPTION_KEY": "ZGVtb2RlbW9kZW1vZGVtb2RlbW9kZW1vZGVtb2RlbW8=",
+    "ADMIN_WEBHOOK_URL": "https://admin.example.com/", "ACCESS_TEAM_DOMAIN": "team.example.com", "ACCESS_AUD": "demo",
+    "RENOTIFY_SCHEDULE": "3:primary,6:primary,9:primary,10:all,20:all,30:all", "REPLY_LABELS": "確認しました,電話します,向かいます",
+    "LINE_QUOTA_WARN": "150", "REQUEST_WARN": "50000", "CHECK_DEADLINE_HOUR": "11", "AGENT_SILENT_MINUTES": "15", "RETENTION_DAYS": "365"
+  }
+}

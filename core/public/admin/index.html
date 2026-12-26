@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>見守りボタン 管理</title>
+<link rel="stylesheet" href="/admin/style.css">
+<script type="module" src="/admin/app.js"></script>
+</head>
+<body>
+<header>
+  <h1>見守りボタン</h1>
+  <p id="summary" role="status">読み込んでいます</p>
+</header>
+<main>
+  <section id="open" aria-label="返答待ちの通知" hidden></section>
+  <section aria-labelledby="h-now"><h2 id="h-now">今の状態</h2><dl id="now"></dl></section>
+  <section aria-labelledby="h-devices">
+    <div class="head"><h2 id="h-devices">端末</h2><button type="button" data-action="add-device">端末を追加</button></div>
+    <ul id="devices" class="rows"></ul>
+  </section>
+  <section aria-labelledby="h-contacts">
+    <div class="head"><h2 id="h-contacts">連絡先</h2><button type="button" data-action="add-contact">連絡先を追加</button></div>
+    <ul id="contacts" class="rows"></ul>
+  </section>
+  <section aria-labelledby="h-history"><h2 id="h-history">履歴</h2><ol id="history" class="rows"></ol></section>
+  <section aria-labelledby="h-system">
+    <div class="head"><h2 id="h-system">ホームラボ・控え</h2><button type="button" data-action="add-agent">ホームラボを追加</button></div>
+    <ul id="agents" class="rows"></ul>
+    <p class="actions"><a href="/admin/api/backup" download="mimamori-backup.json">設定と履歴を書き出す</a>
+    <button type="button" class="quiet" data-action="restore">書き出した内容に戻す</button></p>
+  </section>
+</main>
+<dialog id="dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title"></h2><div id="dialog-body"></div>
+<p id="dialog-error" role="alert"></p><p class="actions"><button type="submit" id="dialog-ok"></button><button type="button" class="quiet" id="dialog-cancel">閉じる</button></p></form></dialog>
+</body>
+</html>

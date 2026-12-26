@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import { loadConfig, type Config } from "./config";
-import { decrypt, encrypt, lookupHash, parseBearer, verifyToken } from "./crypto";
+import { decrypt, encrypt, issueCredential, lookupHash, parseBearer, verifyToken } from "./crypto";
 import { LineClient, type LineSource } from "./line";
 import { migrate } from "./migrations";
 import { jstDay, missingChecks, utcDay, type DeviceRow } from "./monitor";
@@ -23,6 +23,7 @@ const PURGE_BATCH = 100;
 const ANNOUNCE_WINDOW = 2 * MINUTE; // 返答の内容をホームラボに伝え続ける時間
 /** 書き出す表。外部キーの親が先 */
 const BACKUP_TABLES = ["devices", "agents", "contacts", "routes", "events", "deliveries", "replies", "notices"] as const;
+const HISTORY_MAX = 50;
 const ENROLL_LIFETIME = 10 * MINUTE;
 const ENROLL_FAILURES_MAX = 5;
 const TROUBLE_ATTEMPTS = 2; // この回数失敗したら管理者へ知らせる
@@ -31,6 +32,9 @@ export interface CreateEventInput { event_id: string; pressed_at: number | null;
 
 export interface CheckInput { firmware: string; rssi: number; battery: number | null }
 export interface CheckResult { ok: true; line_ok: boolean; server_time: string }
+export interface AdminPatch { name?: string; call_name?: string; enabled?: boolean }
+export interface RouteInput { contact_id: string; tier: Tier }
+export type AdminResult = "ok" | "not_found" | "invalid" | "no_primary";
 export interface LineWebhookEvent {
   type: string; webhookEventId: string; replyToken?: string; source?: LineSource; message?: { type: string; text?: string };
 }
@@ -380,6 +384,101 @@ export class Core extends DurableObject<Env> {
     return { ok: true };
   }
 
+  // ---- 管理画面 ----
+
+  async adminState() {
+    const iso = (at: number | null) => (at === null ? null : isoJst(at));
+    const routes = this.all<{ device_id: string; contact_id: string; tier: Tier }>("SELECT * FROM routes ORDER BY contact_id");
+    const deliveries = (id: string) => this.all<{ contact: string; kind: string; status: string; error: string | null; attempts: number }>(
+      `SELECT COALESCE(c.name, '不明') AS contact, d.kind, d.status, d.last_error AS error, d.attempts
+       FROM deliveries d LEFT JOIN contacts c ON c.id = d.contact_id WHERE d.event_id=? ORDER BY d.id`, id);
+    return {
+      now: isoJst(this.deps.now()),
+      line: { used: (await this.ctx.storage.get<number>("quota_used")) ?? null, warn: this.config.lineQuotaWarn },
+      devices: this.all<{ id: string; name: string; call_name: string; enabled: number; last_check_at: number | null; last_check_json: string | null }>(
+        "SELECT id, name, call_name, enabled, last_check_at, last_check_json FROM devices ORDER BY created_at, id").map((d) => ({
+        id: d.id, name: d.name, call_name: d.call_name, enabled: !!d.enabled, last_check_at: iso(d.last_check_at),
+        last_check: d.last_check_json ? (JSON.parse(d.last_check_json) as CheckInput) : null,
+        routes: routes.filter((r) => r.device_id === d.id).map(({ contact_id, tier }) => ({ contact_id, tier })),
+      })),
+      contacts: this.all<{ id: string; name: string; kind: string; enabled: number }>("SELECT id, name, kind, enabled FROM contacts ORDER BY created_at, id")
+        .map((c) => ({ ...c, enabled: !!c.enabled })),
+      agents: this.all<{ id: string; name: string; enabled: number; last_seen_at: number | null }>("SELECT id, name, enabled, last_seen_at FROM agents ORDER BY created_at, id")
+        .map((a) => ({ id: a.id, name: a.name, enabled: !!a.enabled, last_seen_at: iso(a.last_seen_at) })),
+      events: this.all<EventRow>("SELECT * FROM events ORDER BY number DESC LIMIT ?", HISTORY_MAX)
+        .map((e) => ({ ...this.view(e), drill: !!e.drill, call_name: e.call_name, deliveries: deliveries(e.id) })),
+    };
+  }
+
+  async createDevice(name: string, callName: string): Promise<{ id: string; bearer: string }> {
+    const c = await issueCredential("dev");
+    this.sql.exec("INSERT INTO devices(id, name, call_name, salt, hash, created_at) VALUES (?, ?, ?, ?, ?, ?)", c.id, name, callName, c.salt, c.hash, this.deps.now());
+    return { id: c.id, bearer: c.bearer };
+  }
+
+  async createAgent(name: string): Promise<{ id: string; bearer: string }> {
+    const c = await issueCredential("agt");
+    this.sql.exec("INSERT INTO agents(id, name, salt, hash, created_at) VALUES (?, ?, ?, ?, ?)", c.id, name, c.salt, c.hash, this.deps.now());
+    return { id: c.id, bearer: c.bearer };
+  }
+
+  async adminPatch(table: "devices" | "agents" | "contacts", id: string, patch: AdminPatch): Promise<AdminResult> {
+    if (!this.all(`SELECT 1 AS x FROM ${table} WHERE id=?`, id).length) return "not_found";
+    return this.guardPrimary(() => {
+      for (const [k, v] of Object.entries(patch)) this.sql.exec(`UPDATE ${table} SET ${k}=? WHERE id=?`, typeof v === "boolean" ? Number(v) : v, id);
+    }, table === "contacts" && patch.enabled === false);
+  }
+
+  async setRoutes(deviceId: string, routes: RouteInput[]): Promise<AdminResult> {
+    if (!this.all("SELECT 1 AS x FROM devices WHERE id=?", deviceId).length) return "not_found";
+    if (!routes.some((r) => r.tier === "primary")) return "no_primary";
+    const ids = new Set(routes.map((r) => r.contact_id));
+    if (ids.size !== routes.length || [...ids].some((id) => !this.all("SELECT 1 AS x FROM contacts WHERE id=?", id).length)) return "invalid";
+    return this.guardPrimary(() => {
+      this.sql.exec("DELETE FROM routes WHERE device_id=?", deviceId);
+      for (const r of routes) this.sql.exec("INSERT INTO routes(device_id, contact_id, tier) VALUES (?, ?, ?)", deviceId, r.contact_id, r.tier);
+    }, true);
+  }
+
+  /** 変更の結果、通知先を持っていた端末から主な連絡先がなくなるなら取り消す */
+  private guardPrimary(change: () => void, check: boolean): AdminResult {
+    const broken = () => new Set(this.all<{ id: string }>(
+      `SELECT id FROM devices d WHERE enabled=1 AND EXISTS(SELECT 1 FROM routes WHERE device_id=d.id) AND NOT EXISTS(
+         SELECT 1 FROM routes r JOIN contacts c ON c.id=r.contact_id WHERE r.device_id=d.id AND r.tier='primary' AND c.enabled=1)`).map((d) => d.id));
+    const before = broken();
+    const cancelled = new Error("no_primary");
+    try {
+      this.ctx.storage.transactionSync(() => {
+        change();
+        if (check && [...broken()].some((id) => !before.has(id))) throw cancelled;
+      });
+      return "ok";
+    } catch (e) {
+      if (e === cancelled) return "no_primary";
+      throw e;
+    }
+  }
+
+  async startDrill(deviceId: string): Promise<EventView | null> {
+    if (!this.all("SELECT 1 AS x FROM devices WHERE id=? AND enabled=1", deviceId).length) return null;
+    return this.createEvent(deviceId, { event_id: crypto.randomUUID(), pressed_at: this.deps.now(), elapsed_ms: 0, drill: true });
+  }
+
+  async adminEnrollCode(name: string): Promise<{ code: string; expires_at: string }> {
+    const { code, expiresAt } = await this.createEnrollCode(name);
+    return { code, expires_at: isoJst(expiresAt) };
+  }
+
+  /** 電話などで確認が取れたときに、管理者が「対応済み」にする */
+  async closeEvent(id: string): Promise<AdminResult> {
+    const e = this.eventRow(id);
+    if (!e) return "not_found";
+    this.sql.exec("UPDATE events SET state='closed', ended_at=COALESCE(ended_at, ?), next_step_at=NULL WHERE id=?", this.deps.now(), id);
+    this.cancelPending(id);
+    await this.reschedule();
+    return "ok";
+  }
+
   // ---- 点検と監視 ----
 
   /** 端末からの毎日の点検。LINE の鍵まで確かめるが、通数は使わない */
@@ -420,7 +519,7 @@ export class Core extends DurableObject<Env> {
     if ((await this.ctx.storage.get<string>("quota_checked")) === day) return;
     let used: number;
     try { used = await this.line.consumption(); } catch { return; } // 次の見回りで調べ直す
-    await this.ctx.storage.put("quota_checked", day);
+    await this.ctx.storage.put({ quota_checked: day, quota_used: used });
     if (used >= this.config.lineQuotaWarn) this.insertNotice(`quota:${day.slice(0, 7)}`, `LINE の今月の送信数が ${used} 通になりました。無料枠を使い切ると通知が届きません`);
   }
 

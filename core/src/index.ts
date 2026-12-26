@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { admin } from "./admin";
 import { loadConfig } from "./config";
 import { coreStub, type CheckInput, type CreateEventInput, type LineWebhookEvent } from "./core";
 import { verifySignature } from "./line";
@@ -84,6 +85,8 @@ app.post("/v1/checks", async (c) => {
 
 app.get("/v1/agent/open-events", async (c) => c.json({ events: await coreStub(c.env).openEvents() }));
 app.get("/v1/agent/backup", async (c) => c.json(await coreStub(c.env).exportBackup()));
+
+app.route("/admin", admin);
 
 app.post("/line/webhook", bodyLimit({ maxSize: WEBHOOK_BODY_MAX }), async (c) => {
   const raw = await c.req.text();
