@@ -1,13 +1,15 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { loadConfig } from "./config";
-import { coreStub, type CreateEventInput } from "./core";
+import { coreStub, type CreateEventInput, type LineWebhookEvent } from "./core";
+import { verifySignature } from "./line";
 import type { Env } from "./types";
 
 export { Core } from "./core";
 
 type App = { Bindings: Env; Variables: { deviceId: string } };
 const DEVICE_BODY_MAX = 4096;
+const WEBHOOK_BODY_MAX = 256 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function jsonBody(c: Context): Promise<Record<string, unknown> | null> {
@@ -61,6 +63,16 @@ app.get("/v1/events/:id", async (c) => {
 app.post("/v1/events/:id/nudge", async (c) => {
   const { status, view } = await coreStub(c.env).nudge(c.get("deviceId"), c.req.param("id").toLowerCase());
   return view ? c.json(view, 202) : c.json({ error: { 202: "", 404: "not_found", 409: "not_open", 429: "too_soon" }[status] }, status);
+});
+
+app.post("/line/webhook", bodyLimit({ maxSize: WEBHOOK_BODY_MAX }), async (c) => {
+  const raw = await c.req.text();
+  if (!(await verifySignature(raw, c.req.header("x-line-signature") ?? null, loadConfig(c.env).lineSecret))) {
+    return c.json({ error: "unauthorized" }, 401);
+  }
+  const { events = [] } = JSON.parse(raw) as { events?: LineWebhookEvent[] };
+  if (events.length) await coreStub(c.env).handleWebhook(events);
+  return c.json({ ok: true });
 });
 
 export default app;

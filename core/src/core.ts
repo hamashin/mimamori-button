@@ -1,10 +1,10 @@
 import { DurableObject } from "cloudflare:workers";
 import { loadConfig, type Config } from "./config";
-import { decrypt, parseBearer, verifyToken } from "./crypto";
-import { LineClient } from "./line";
+import { decrypt, encrypt, lookupHash, parseBearer, verifyToken } from "./crypto";
+import { LineClient, type LineSource } from "./line";
 import { migrate } from "./migrations";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
-import { dateTimeText, lineMessage, replyText, type EventText, type NoticeKind } from "./text";
+import { dateTimeText, lineMessage, parseReply, replyText, shareMessage, type EventText, type NoticeKind } from "./text";
 import type { Deps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
@@ -16,16 +16,23 @@ const NOTICE_ATTEMPTS_MAX = 10;
 const DELIVERY_LIFETIME = 23 * HOUR; // LINE の再試行キーの有効期間 24 時間を超えない
 const DRILL_LIFETIME = 30 * MINUTE;
 const NUDGE_INTERVAL = MINUTE;
+const NAME_TIMEOUT = 3 * SECOND; // 返答を端末に早く出すため、名前の取得は長く待たない
+const ENROLL_LIFETIME = 10 * MINUTE;
+const ENROLL_FAILURES_MAX = 5;
 const TROUBLE_ATTEMPTS = 2; // この回数失敗したら管理者へ知らせる
 
 export interface CreateEventInput { event_id: string; pressed_at: number | null; elapsed_ms: number | null; drill: boolean }
+
+export interface LineWebhookEvent {
+  type: string; webhookEventId: string; replyToken?: string; source?: LineSource; message?: { type: string; text?: string };
+}
 
 type EventRow = {
   number: number; id: string; device_id: string; call_name: string; drill: number; pressed_at: number; time_estimated: number;
   received_at: number; state: EventState; step: number; next_step_at: number | null; last_nudge_at: number | null; ended_at: number | null;
 };
 type DeliveryRow = {
-  id: number; event_id: string; contact_id: string; tier: Tier; retry_key: string; body: string; attempts: number; created_at: number;
+  id: number; event_id: string; contact_id: string; kind: NoticeKind; tier: Tier; retry_key: string; body: string; attempts: number; created_at: number;
 };
 type NoticeRow = { id: number; text: string; attempts: number };
 
@@ -39,6 +46,8 @@ const isoJst = (at: number): string => `${new Date(at + 9 * HOUR).toISOString().
 export class Core extends DurableObject<Env> {
   deps: Deps = { now: () => Date.now(), fetch: (input, init) => fetch(input, init) };
   private readonly sql: SqlStorage;
+  /** 登録番号を続けて間違えた送信元。再起動で消えてもよい */
+  private readonly enrollFailures = new Map<string, { count: number; until: number }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -128,7 +137,7 @@ export class Core extends DurableObject<Env> {
   }
 
   private cancelPending(eventId: string): void {
-    this.sql.exec("UPDATE deliveries SET status='cancelled' WHERE event_id=? AND status='pending'", eventId);
+    this.sql.exec("UPDATE deliveries SET status='cancelled' WHERE event_id=? AND status='pending' AND kind<>'share'", eventId);
   }
 
   private eventRow(id: string): EventRow | undefined {
@@ -176,7 +185,7 @@ export class Core extends DurableObject<Env> {
     return this.all<DeliveryRow>(
       `UPDATE deliveries SET attempts = attempts + 1, next_attempt_at = ?
        WHERE id IN (SELECT id FROM deliveries WHERE status='pending' AND next_attempt_at <= ? ORDER BY next_attempt_at, id LIMIT ?)
-       RETURNING id, event_id, contact_id, tier, retry_key, body, attempts, created_at`, now + LEASE, now, DELIVERY_BATCH);
+       RETURNING id, event_id, contact_id, kind, tier, retry_key, body, attempts, created_at`, now + LEASE, now, DELIVERY_BATCH);
   }
 
   private async deliver(d: DeliveryRow): Promise<void> {
@@ -194,10 +203,100 @@ export class Core extends DurableObject<Env> {
     const failed = result.kind === "failed" || expired;
     this.sql.exec("UPDATE deliveries SET status=?, next_attempt_at=?, last_error=? WHERE id=? AND status='pending'",
       failed ? "failed" : "pending", now + retryDelayMs(d.attempts), result.error, d.id);
-    if (failed || d.attempts >= TROUBLE_ATTEMPTS) {
+    if (d.kind !== "share" && (failed || d.attempts >= TROUBLE_ATTEMPTS)) {
       const event = this.eventRow(d.event_id);
       if (event) this.trouble(event, `LINE で「${contact?.name ?? "不明"}」に届けられません (${result.error})`);
     }
+  }
+
+  // ---- LINE からの返答と登録 ----
+
+  /** 署名を確かめた後の Webhook を処理する */
+  async handleWebhook(events: LineWebhookEvent[]): Promise<void> {
+    for (const ev of events) {
+      const dest = ev.source?.type === "group" ? ev.source.groupId : ev.source?.type === "user" ? ev.source.userId : undefined;
+      if (!dest || !ev.source) continue;
+      const lookup = await lookupHash(dest, this.config.encryptionKey);
+      if (ev.type === "leave" || ev.type === "unfollow") await this.contactLost(ev, lookup);
+      const text = ev.type === "message" && ev.message?.type === "text" ? ev.message.text ?? "" : "";
+      const enroll = /^登録\s*(\d{8})$/.exec(text.trim());
+      const reply = parseReply(text, this.config.replyLabels);
+      const answer = enroll ? await this.enroll(enroll[1]!, ev.source, dest, lookup)
+        : reply ? await this.recordReply(ev, ev.source, lookup, reply) : null;
+      if (answer && ev.replyToken) await this.line.reply(ev.replyToken, answer);
+    }
+    await this.reschedule();
+  }
+
+  /** 返答を記録し、再通知を止める。応答すべき文があれば返す */
+  private async recordReply(ev: LineWebhookEvent, source: LineSource, lookup: string, reply: { label: string; number: number }): Promise<string | null> {
+    // その端末の通知先に登録された相手からの返答だけを受け付ける
+    const find = () => this.all<EventRow & { contact_id: string; contact_name: string }>(
+      `SELECT e.*, c.id AS contact_id, c.name AS contact_name FROM events e
+       JOIN routes r ON r.device_id = e.device_id JOIN contacts c ON c.id = r.contact_id
+       WHERE e.number=? AND c.dest_lookup=? AND c.enabled=1`, reply.number, lookup)[0];
+    const before = find();
+    if (!before) return null;
+    if (before.state === "closed") return "この通知は終了しています";
+    const name = source.type === "user" ? before.contact_name
+      : (await new LineClient(this.config.lineToken, this.deps, NAME_TIMEOUT).memberName(source)) ?? "ご家族";
+
+    const e = find(); // 名前を待つ間に状態が変わりうるので読み直す
+    if (!e) return null;
+    const now = this.deps.now();
+    this.ctx.storage.transactionSync(() => {
+      const added = this.sql.exec(
+        "INSERT OR IGNORE INTO replies(webhook_event_id, event_id, contact_id, name, label, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
+        ev.webhookEventId, e.id, e.contact_id, name, reply.label, now).toArray();
+      if (!added.length) return; // LINE が同じ返答を送り直した
+      this.sql.exec("UPDATE events SET state='replied', ended_at=COALESCE(ended_at, ?), next_step_at=NULL WHERE id=?", now, e.id);
+      this.cancelPending(e.id);
+      const body = JSON.stringify(shareMessage(textOf(e), replyText(name, reply.label)));
+      for (const t of this.all<{ contact_id: string; tier: Tier }>(
+        "SELECT DISTINCT contact_id, tier FROM deliveries WHERE event_id=? AND status='accepted' AND kind<>'share' AND contact_id<>?", e.id, e.contact_id)) {
+        this.insertDelivery(e.id, t.contact_id, "share", t.tier, body);
+      }
+    });
+    return null;
+  }
+
+  /** 連絡先を登録するための 1 回限りの番号を作る */
+  async createEnrollCode(name: string): Promise<{ code: string; expiresAt: number }> {
+    const now = this.deps.now();
+    const code = String(crypto.getRandomValues(new Uint32Array(1))[0]! % 100_000_000).padStart(8, "0");
+    const expiresAt = now + ENROLL_LIFETIME;
+    const hash = await lookupHash(`enroll:${code}`, this.config.encryptionKey);
+    this.sql.exec("DELETE FROM enroll_codes WHERE expires_at < ?", now);
+    this.sql.exec("INSERT OR REPLACE INTO enroll_codes(code_hash, name, expires_at) VALUES (?, ?, ?)", hash, name, expiresAt);
+    return { code, expiresAt };
+  }
+
+  private async enroll(code: string, source: LineSource, dest: string, lookup: string): Promise<string> {
+    const now = this.deps.now();
+    const failures = this.enrollFailures.get(lookup);
+    if (failures && failures.until <= now) this.enrollFailures.delete(lookup);
+    else if (failures && failures.count >= ENROLL_FAILURES_MAX) return "しばらくたってから、もう一度お試しください";
+
+    const hash = await lookupHash(`enroll:${code}`, this.config.encryptionKey);
+    const enc = await encrypt(dest, this.config.encryptionKey);
+    const [row] = this.all<{ name: string }>("DELETE FROM enroll_codes WHERE code_hash=? AND expires_at >= ? RETURNING name", hash, now);
+    if (!row) {
+      const count = (this.enrollFailures.get(lookup)?.count ?? 0) + 1;
+      this.enrollFailures.set(lookup, { count, until: now + ENROLL_LIFETIME });
+      return "登録番号が違うか、期限が切れています";
+    }
+    this.enrollFailures.delete(lookup);
+    this.sql.exec(
+      `INSERT INTO contacts(id, name, kind, dest_enc, dest_lookup, created_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(dest_lookup) DO UPDATE SET name=excluded.name, enabled=1`,
+      `con_${crypto.randomUUID()}`, row.name, source.type === "group" ? "line_group" : "line_user", enc, lookup, now);
+    return `「${row.name}」を登録しました`;
+  }
+
+  /** グループから外された、またはブロックされた。緊急時まで気づけないことを防ぐ */
+  private async contactLost(ev: LineWebhookEvent, lookup: string): Promise<void> {
+    const [c] = this.all<{ name: string }>("SELECT name FROM contacts WHERE dest_lookup=? AND enabled=1", lookup);
+    if (c) this.insertNotice(`lost:${ev.webhookEventId}`, `LINE の連絡先「${c.name}」に通知を送れなくなりました (グループから外されたか、ブロックされました)`);
   }
 
   // ---- 管理者への通知 ----
