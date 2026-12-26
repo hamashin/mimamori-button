@@ -1,0 +1,76 @@
+#include "settings.h"
+
+#include <ArduinoJson.h>
+#include <Preferences.h>
+
+namespace {
+constexpr char SPACE[] = "mimamori";
+constexpr int VOLUME_DEFAULT = 200, WIFI_MAX = 3;
+
+std::string read(const char* key) {
+  Preferences p;
+  if (!p.begin(SPACE, true)) return "";
+  const std::string value = p.isKey(key) ? p.getString(key).c_str() : "";
+  p.end();
+  return value;
+}
+void write(const char* key, const std::string& value) {
+  Preferences p;
+  if (!p.begin(SPACE, false)) return;
+  if (value.empty()) p.remove(key); else p.putString(key, value.c_str());
+  p.end();
+}
+}  // namespace
+
+std::optional<NetConfig> Settings::network() const {
+  JsonDocument d;
+  if (deserializeJson(d, read("config"))) return std::nullopt;
+  NetConfig c{d["url"] | "", d["bearer"] | "", {}};
+  for (JsonObjectConst w : d["wifi"].as<JsonArrayConst>()) c.wifi.emplace_back(w["ssid"] | "", w["password"] | "");
+  if (c.url.empty() || c.bearer.empty() || c.wifi.empty()) return std::nullopt;
+  return c;
+}
+
+int Settings::volume() const {
+  JsonDocument d;
+  deserializeJson(d, read("config"));
+  return d["volume"] | VOLUME_DEFAULT;
+}
+
+const char* Settings::apply(const std::string& json) {
+  JsonDocument d;
+  if (deserializeJson(d, json)) return "形式が違います";
+  const std::string url = d["url"] | "", bearer = d["bearer"] | "";
+  if (url.rfind("https://", 0) != 0 || url.back() == '/') return "URL は https:// で始め、最後に / を付けないでください";
+  if (bearer.rfind("dev_", 0) != 0 || bearer.find('.') == std::string::npos) return "端末の鍵が違います";
+  const JsonArrayConst wifi = d["wifi"];
+  if (wifi.size() < 1 || wifi.size() > WIFI_MAX) return "Wi-Fi は 1 から 3 件です";
+  for (JsonObjectConst w : wifi) if (std::string(w["ssid"] | "").empty()) return "Wi-Fi の名前が空です";
+  const int volume = d["volume"] | VOLUME_DEFAULT;
+  if (volume < 0 || volume > 255) return "音量は 0 から 255 です";
+  std::string text;
+  serializeJson(d, text);
+  write("config", text);
+  return network() ? nullptr : "保存できませんでした";
+}
+
+void Settings::save(const mimamori::Event& e) {
+  JsonDocument d;
+  d["id"] = e.id;
+  d["at"] = e.pressedEpochMs;
+  std::string text;
+  serializeJson(d, text);
+  write("pending", text);
+}
+void Settings::clear() { write("pending", ""); }
+
+std::optional<mimamori::Event> Settings::pending() const {
+  JsonDocument d;
+  if (deserializeJson(d, read("pending"))) return std::nullopt;
+  mimamori::Event e{d["id"] | "", d["at"] | int64_t{0}, false};
+  if (e.id.empty()) return std::nullopt;
+  return e;
+}
+
+bool Settings::restarted() const { return !read("restarted").empty(); }
+void Settings::setRestarted(bool value) { if (value != restarted()) write("restarted", value ? "1" : ""); }

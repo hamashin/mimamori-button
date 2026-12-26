@@ -1,0 +1,155 @@
+// 見守りボタンの M5StickS3 用プログラム。判断は lib/mimamori、ここは部品をつなぐだけ
+#include <M5Unified.h>
+#include <esp_random.h>
+#include <esp_timer.h>
+#include <sys/time.h>
+#include "checker.h"
+#include "net.h"
+#include "settings.h"
+#include "view.h"
+
+using namespace mimamori;
+
+namespace {
+constexpr int64_t CLOCK_VALID_FROM = 1'767'225'600;  // 2026-01-01。これより前なら、時計がまだ合っていない
+constexpr int JST_SECONDS = 9 * 3600;
+constexpr int64_t TOAST_MS = 5000;
+constexpr size_t SERIAL_LINE_MAX = 2048;
+
+std::string newId() {
+  uint8_t b[16];
+  esp_fill_random(b, sizeof b);
+  b[6] = (b[6] & 0x0F) | 0x40;
+  b[8] = (b[8] & 0x3F) | 0x80;
+  char t[37];
+  snprintf(t, sizeof t, "%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x", b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9],
+           b[10], b[11], b[12], b[13], b[14], b[15]);
+  return t;
+}
+int64_t epochMs() {
+  timeval t;
+  gettimeofday(&t, nullptr);
+  return t.tv_sec < CLOCK_VALID_FROM ? 0 : int64_t{t.tv_sec} * 1000 + t.tv_usec / 1000;
+}
+std::string jst(int64_t ms, const char* format) {
+  if (!ms) return "";
+  const time_t t = ms / 1000 + JST_SECONDS;
+  tm parts;
+  gmtime_r(&t, &parts);
+  char text[40];
+  strftime(text, sizeof text, format, &parts);
+  return text;
+}
+
+class App {
+ public:
+  void setup() {
+    auto config = M5.config();
+    config.serial_baudrate = 115200;
+    M5.begin(config);
+    Serial.setRxBufferSize(SERIAL_LINE_MAX);  // 既定の 256 バイトでは、設定の 1 行が途中で欠ける
+    view_.begin(settings_.volume());
+    const auto network = settings_.network();
+    configured_ = network.has_value();
+    if (!configured_) return;
+    net::begin(*network);
+    flow_.boot(settings_.pending(), now());
+  }
+
+  void loop() {
+    M5.update();
+    readSerial();
+    const int64_t t = now(), epoch = epochMs();
+    if (configured_) work(t, epoch);
+    draw(t, epoch);
+    delay(10);
+  }
+
+ private:
+  static int64_t now() { return esp_timer_get_time() / 1000; }
+
+  void work(int64_t t, int64_t epoch) {
+    Clock clock{t};
+    if (epoch) {
+      const int64_t local = epoch / 1000 + JST_SECONDS;
+      clock.day = local / 86400;
+      clock.minute = local % 86400 / 60;
+    }
+    const bool alarm = checker_.alarm(clock, flow_.busy());
+    flow_.tick({t, checker_.filter(M5.BtnA.isPressed(), clock), M5.BtnB.isPressed(), epoch});
+
+    for (net::Result r; net::take(r);) {
+      sending_ = false;
+      if (!r.isCheck) { flow_.result(r.request, r.reply, t); continue; }
+      checker_.result(r.checkOk, clock);
+      if (r.checkOk) { checked_ = true; settings_.setRestarted(false); }
+    }
+    if (!sending_) {
+      if (const auto request = flow_.next(t)) sending_ = net::send(*request);
+      else if (checker_.due(clock, flow_.busy())) sending_ = net::check({M5.Power.getBatteryLevel()});
+    }
+    if (checker_.wantsRestart() && !flow_.busy()) {
+      settings_.setRestarted(true);
+      ESP.restart();
+    }
+    if (net::stuck()) ESP.restart();  // 送り終えていない通知は保存してあり、起動後に続きから送る
+
+    view_.play(flow_.takeSound());
+    view_.tick(alarm);
+    if (const Notice n = flow_.takeNotice(); n != Notice::None) {
+      toast_ = n == Notice::NudgeDone ? "もう一度知らせました" : "知らせたばかりです";
+      toastUntil_ = t + TOAST_MS;
+    }
+    if (t > toastUntil_) toast_.clear();
+  }
+
+  void draw(int64_t t, int64_t epoch) {
+    View::State s;
+    s.configured = configured_;
+    s.screen = flow_.screen();
+    s.drill = flow_.drill();
+    s.sideHint = flow_.sideHint();
+    s.checkFailed = checker_.failed();
+    s.checked = checked_;
+    s.countdown = s.screen == Screen::Countdown ? flow_.countdown(t) : 0;
+    s.clock = epoch ? jst(epoch, "%H:%M") : "--:--";
+    s.pressedAt = jst(flow_.pressedEpochMs(), "%m月%d日 %H:%M");
+    s.reply = flow_.replyText();
+    s.toast = toast_;
+    view_.draw(s, t);
+  }
+
+  /** USB からの初期設定。「SETUP {JSON}」の 1 行を受け取る。保存した値は読み出せない */
+  void readSerial() {
+    while (Serial.available()) {
+      const char c = Serial.read();
+      if (c != '\n') {
+        if (line_.size() < SERIAL_LINE_MAX) line_ += c;
+        continue;
+      }
+      const std::string line = std::exchange(line_, "");
+      if (line.rfind("SETUP ", 0) != 0) continue;
+      if (flow_.busy()) { Serial.println("NG 通知の処理中です"); continue; }
+      const char* error = settings_.apply(line.substr(6));
+      if (error) { Serial.printf("NG %s\n", error); continue; }
+      Serial.println("OK");
+      Serial.flush();
+      delay(500);
+      ESP.restart();
+    }
+  }
+
+  Settings settings_;
+  View view_;
+  Flow flow_{settings_, newId};
+  Checker checker_{static_cast<int>((ESP.getEfuseMac() >> 40) % 10), settings_.restarted()};
+  bool configured_ = false, sending_ = false, checked_ = false;
+  std::string toast_, line_;
+  int64_t toastUntil_ = 0;
+};
+
+App& app() { static App a; return a; }  // 最初に使うとき (setup の中) に作る
+}  // namespace
+
+void setup() { app().setup(); }
+void loop() { app().loop(); }

@@ -10,3 +10,4 @@ dist/
 .pio/
 __pycache__/
 /data/
+.venv/
