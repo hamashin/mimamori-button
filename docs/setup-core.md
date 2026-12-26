@@ -6,7 +6,7 @@
 
 ## 1. LINE
 
-1. LINE 公式アカウントを作り、管理画面の設定で Messaging API を有効にします。
+1. LINE 公式アカウントを作り、管理画面の設定で Messaging API を有効にします。プロフィール画像には [docs/images/line-icon.png](images/line-icon.png) (640×640) を使えます。
 2. LINE Developers コンソールで、チャネルシークレットを `LINE_CHANNEL_SECRET` に、発行した長期のチャネルアクセストークンを `LINE_CHANNEL_ACCESS_TOKEN` に書きます。
 3. **グループトークへの参加を許可**します。
 4. 応答メッセージとあいさつメッセージを切ります。返答のたびに自動応答が出るのを防ぐためです。
