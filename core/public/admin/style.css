@@ -32,6 +32,7 @@ dt { color: var(--sub); } dd { margin: 0; }
 section > .actions { margin-top: .75rem; }
 button { font: inherit; white-space: nowrap; min-height: 44px; padding: .35rem 1rem; border-radius: 6px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); cursor: pointer; }
 button.quiet { background: transparent; color: var(--accent); }
+button.red { color: var(--alarm); border-color: var(--alarm); }
 button.alarm { background: var(--alarm); border-color: var(--alarm); color: light-dark(#fff, #2a0f0d); }
 button:disabled { opacity: .5; cursor: default; }
 a { color: var(--accent); }

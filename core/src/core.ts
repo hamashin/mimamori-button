@@ -3,9 +3,9 @@ import { configProblems, loadConfig, type Config } from "./config";
 import { decrypt, encrypt, issueCredential, lookupHash, parseBearer, verifyToken } from "./crypto";
 import { LineClient, type LineSource, type PushResult } from "./line";
 import { migrate } from "./migrations";
-import { jstDay, missingChecks, utcDay, type DeviceRow } from "./monitor";
+import { jstDay, missingChecks, utcDay, type DeviceRow, checkState } from "./monitor";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
-import { closedMessage, dateTimeText, honorific, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind } from "./text";
+import { closedMessage, dateTimeText, honorific, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind, asksStatus, statusText } from "./text";
 import type { AgentEvent, BackupRow, BackupV1, CoreDeps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
@@ -274,10 +274,21 @@ export class Core extends DurableObject<Env> {
       const enroll = /^登録\s*(\d{8})$/.exec(text.trim());
       const reply = parseReply(text, this.config.replyLabels);
       const answer = enroll ? await this.enroll(enroll[1]!, ev.source, dest, lookup)
-        : reply ? await this.recordReply(ev, ev.source, lookup, reply) : null;
+        : reply ? await this.recordReply(ev, ev.source, lookup, reply)
+        : asksStatus(text) ? this.deviceStatus(lookup) : null;
       if (answer && ev.replyToken) await this.line.reply(ev.replyToken, answer);
     }
     await this.reschedule();
+  }
+
+  /** 尋ねた連絡先を通知先にしている端末だけの状態を答える。登録していない相手には答えない */
+  private deviceStatus(lookup: string): string | null {
+    const [contact] = this.all<{ id: string }>("SELECT id FROM contacts WHERE dest_lookup=? AND enabled=1", lookup);
+    if (!contact) return null;
+    const now = this.deps.now();
+    return statusText(this.all<{ call_name: string; enabled: number; last_check_at: number | null }>(
+      "SELECT d.call_name, d.enabled, d.last_check_at FROM devices d JOIN routes r ON r.device_id=d.id WHERE r.contact_id=? ORDER BY d.created_at, d.id", contact.id)
+      .map((d) => ({ callName: d.call_name, state: checkState(d, now, this.config.checkDeadlineHour), lastCheckAt: d.last_check_at })));
   }
 
   /** 返答を記録し、再通知を止める。応答すべき文があれば返す */

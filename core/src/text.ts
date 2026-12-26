@@ -1,3 +1,5 @@
+import type { CheckState } from "./monitor";
+
 /** first=初回、renotify=再通知、nudge=もう一度押された、share=他の人の返答の知らせ */
 export type NoticeKind = "first" | "renotify" | "nudge" | "share";
 
@@ -72,4 +74,18 @@ export function speechText(e: EventText): string {
 export function parseReply(text: string, labels: string[]): { label: string; number: number } | null {
   const m = /^(.+?)\s*[#＃](\d{1,9})$/.exec(text.trim());
   return m && labels.includes(m[1]!) ? { label: m[1]!, number: Number(m[2]) } : null;
+}
+
+/** 「状態」「接続状況を教えて」など、端末の状態を尋ねる発言か。雑談に反応しないよう、全体が一致したときだけ */
+export const asksStatus = (text: string): boolean =>
+  /^(?:端末の)?(?:接続)?(?:状態|状況)(?:は|を教えて|を?確認)?[？?]?$/.test(text.trim());
+
+export function statusText(devices: { callName: string; state: CheckState; lastCheckAt: number | null }[]): string {
+  if (!devices.length) return "このトークに通知する端末はありません";
+  const lines = devices.map((d) => {
+    const last = d.lastCheckAt === null ? "" : ` (最後の点検 ${dateTimeText(d.lastCheckAt)})`;
+    const state = { off: "停止中です。ボタンを押しても通知されません", never: "まだ点検がありません", ok: `正常${last}`, missing: `点検が届いていません${last}` }[d.state];
+    return `${honorific(shorten(d.callName))}の端末: ${state}`;
+  });
+  return [...lines, "点検は 1 日 1 回です。その後に切れた場合は、次の点検まで分かりません"].join("\n");
 }
