@@ -27,7 +27,7 @@ case "$*" in *healthz*) echo "${STUB_HEALTH:-200}";; *) echo "${STUB_ADMIN:-302}
 STUB
     chmod +x "$W/bin/"*
 }
-run() { (cd "$W" && env PATH="$W/bin:$PATH" TMPDIR="$W/tmp" STUB_LOG="$W" "$@" ./install.sh core > "$W/out.txt" 2>&1); RC=$?; }
+run() { (cd "$W" && env PATH="$W/bin:$PATH" TMPDIR="$W/tmp" STUB_LOG="$W" VERIFY_TRIES=2 VERIFY_WAIT=0 "$@" ./install.sh core > "$W/out.txt" 2>&1); RC=$?; }
 fill() { # 必須の項目を埋めた .env
     cat > "$W/.env" <<'ENV'
 LINE_CHANNEL_ACCESS_TOKEN=tok$en"with'quotes=and=equals

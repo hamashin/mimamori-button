@@ -1,0 +1,55 @@
+# 見守りボタン
+
+離れて暮らす親が M5StickS3 のボタンを 1 つ押すと、親族の LINE に通知が届きます。親族が返答すると、「太郎さんが向かいます」とボタンの画面に出ます。
+
+> **119 番や警備会社の代わりにはなりません。** 停電、回線、LINE、Cloudflare の障害で届かないことがあります。命に関わるときは、必ず電話を使ってください。
+
+![画面のイメージ](docs/images/m5-screens.svg)
+
+## できること
+
+- 端末ごとに通知先を分けられます。親と義親で別の LINE グループに送れます。
+- 返答がなければ 3・6・9 分に再通知し、10 分で予備の連絡先にも送ります。
+- 誰かが返答するたびに、同じグループに対応状況を流します。
+- 毎日の点検が届かない端末を、管理者に知らせます。
+- 訓練モードで、本番と同じ流れを試せます。
+- 本体は Cloudflare の無料枠だけで動く設計です。自宅サーバーは不要です。
+
+## 今の状態
+
+| 部分 | 状態 |
+|---|---|
+| コアシステム (`core/`) と管理画面 | 動作します |
+| 仮想 M5 (`simulator/`) | 動作します |
+| M5StickS3 のプログラム | これから作ります |
+| 自宅サーバーとの連携 (読み上げ、バックアップ) | これから作ります |
+| 電話・SMS | 調査中です |
+
+## 試す
+
+LINE や Cloudflare の契約がなくても、パソコンだけで動かせます。手順は [simulator/README.md](simulator/README.md) にあります。
+
+## 導入する
+
+[docs/setup-core.md](docs/setup-core.md) の手順で用意してから、次を実行します。更新も同じです。
+
+```bash
+./install.sh core
+```
+
+## 文書
+
+- [設計書](docs/superpowers/specs/2026-12-26-mimamori-button-design.md): 仕様、構成図、障害ごとの動き
+- [コアシステムの実装計画と API](docs/superpowers/plans/2026-12-26-01-core.md)
+
+## 開発
+
+```bash
+cd core && npm ci && npm run typecheck && npm test   # コアの試験
+node --test simulator/                               # 仮想 M5 の試験
+bash tests/install_test.sh                           # install.sh の試験
+```
+
+## ライセンス
+
+[MIT](LICENSE)
