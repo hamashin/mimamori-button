@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { loadConfig } from "./config";
-import { coreStub, type CreateEventInput, type LineWebhookEvent } from "./core";
+import { coreStub, type CheckInput, type CreateEventInput, type LineWebhookEvent } from "./core";
 import { verifySignature } from "./line";
 import type { Env } from "./types";
 
@@ -31,6 +31,13 @@ function parseEvent(b: Record<string, unknown> | null): CreateEventInput | null 
   return { event_id: b.event_id.toLowerCase(), pressed_at: at, elapsed_ms: elapsed as number | null, drill };
 }
 
+function parseCheck(b: Record<string, unknown> | null): CheckInput | null {
+  if (!b || typeof b.firmware !== "string" || b.firmware.length > 32 || !Number.isSafeInteger(b.rssi)) return null;
+  const battery = b.battery ?? null;
+  if (battery !== null && !Number.isSafeInteger(battery)) return null;
+  return { firmware: b.firmware, rssi: b.rssi as number, battery: battery as number | null };
+}
+
 const app = new Hono<App>();
 
 /** 設定に不足があれば 500。配置の直後に気づけるようにする */
@@ -46,6 +53,7 @@ const requireDevice = async (c: Context<App>, next: () => Promise<void>) => {
 };
 app.use("/v1/events", requireDevice);
 app.use("/v1/events/*", requireDevice);
+app.use("/v1/checks", requireDevice);
 app.use("/v1/*", bodyLimit({ maxSize: DEVICE_BODY_MAX, onError: (c) => c.json({ error: "too_large" }, 413) }));
 
 app.post("/v1/events", async (c) => {
@@ -65,6 +73,11 @@ app.post("/v1/events/:id/nudge", async (c) => {
   return view ? c.json(view, 202) : c.json({ error: { 202: "", 404: "not_found", 409: "not_open", 429: "too_soon" }[status] }, status);
 });
 
+app.post("/v1/checks", async (c) => {
+  const input = parseCheck(await jsonBody(c));
+  return input ? c.json(await coreStub(c.env).recordCheck(c.get("deviceId"), input)) : c.json({ error: "invalid" }, 400);
+});
+
 app.post("/line/webhook", bodyLimit({ maxSize: WEBHOOK_BODY_MAX }), async (c) => {
   const raw = await c.req.text();
   if (!(await verifySignature(raw, c.req.header("x-line-signature") ?? null, loadConfig(c.env).lineSecret))) {
@@ -75,4 +88,7 @@ app.post("/line/webhook", bodyLimit({ maxSize: WEBHOOK_BODY_MAX }), async (c) =>
   return c.json({ ok: true });
 });
 
-export default app;
+export default {
+  fetch: app.fetch,
+  async scheduled(_controller, env) { await coreStub(env).sweep(); },
+} satisfies ExportedHandler<Env>;

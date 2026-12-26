@@ -3,6 +3,7 @@ import { loadConfig, type Config } from "./config";
 import { decrypt, encrypt, lookupHash, parseBearer, verifyToken } from "./crypto";
 import { LineClient, type LineSource } from "./line";
 import { migrate } from "./migrations";
+import { jstDay, missingChecks, utcDay, type DeviceRow } from "./monitor";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
 import { dateTimeText, lineMessage, parseReply, replyText, shareMessage, type EventText, type NoticeKind } from "./text";
 import type { Deps, Env, EventState, EventView, Scope, Tier } from "./types";
@@ -17,12 +18,16 @@ const DELIVERY_LIFETIME = 23 * HOUR; // LINE の再試行キーの有効期間 2
 const DRILL_LIFETIME = 30 * MINUTE;
 const NUDGE_INTERVAL = MINUTE;
 const NAME_TIMEOUT = 3 * SECOND; // 返答を端末に早く出すため、名前の取得は長く待たない
+const SEEN_INTERVAL = 5 * MINUTE; // ホームラボの生存を書き込む間隔
+const PURGE_BATCH = 100;
 const ENROLL_LIFETIME = 10 * MINUTE;
 const ENROLL_FAILURES_MAX = 5;
 const TROUBLE_ATTEMPTS = 2; // この回数失敗したら管理者へ知らせる
 
 export interface CreateEventInput { event_id: string; pressed_at: number | null; elapsed_ms: number | null; drill: boolean }
 
+export interface CheckInput { firmware: string; rssi: number; battery: number | null }
+export interface CheckResult { ok: true; line_ok: boolean; server_time: string }
 export interface LineWebhookEvent {
   type: string; webhookEventId: string; replyToken?: string; source?: LineSource; message?: { type: string; text?: string };
 }
@@ -65,11 +70,32 @@ export class Core extends DurableObject<Env> {
 
   /** 正しい鍵なら端末またはホームラボの ID を返す */
   async authenticate(header: string | null, kind: "device" | "agent"): Promise<string | null> {
+    await this.countRequest();
     const given = parseBearer(header);
     if (!given) return null;
     const [row] = this.all<{ salt: string; hash: string }>(
       `SELECT salt, hash FROM ${kind === "device" ? "devices" : "agents"} WHERE id=? AND enabled=1`, given.id);
-    return row && (await verifyToken(given.token, row.salt, row.hash)) ? given.id : null;
+    if (!row || !(await verifyToken(given.token, row.salt, row.hash))) return null;
+    if (kind === "agent") await this.agentSeen(given.id);
+    return given.id;
+  }
+
+  /** 無料枠の使いすぎに早く気づくために数える。目安に達したら、その日は書き込みをやめる */
+  private async countRequest(): Promise<void> {
+    const day = utcDay(this.deps.now()); // 無料枠は UTC の 0 時に戻る
+    const warn = this.config.requestWarn;
+    const [row] = this.all<{ requests: number }>("SELECT requests FROM counters WHERE day=?", day);
+    if ((row?.requests ?? 0) >= warn) return;
+    this.sql.exec("INSERT INTO counters(day, requests) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET requests = requests + 1", day);
+    if ((row?.requests ?? 0) + 1 >= warn) await this.addNotice(`requests:${day}`, `今日の受付数が ${warn} 回に達しました。無料枠を使い切ると、日本時間の午前 9 時まで緊急通知を受け付けられません`);
+  }
+
+  private async agentSeen(id: string): Promise<void> {
+    const now = this.deps.now();
+    const { name, last_seen_at: last } = this.sql.exec<{ name: string; last_seen_at: number | null }>("SELECT name, last_seen_at FROM agents WHERE id=?", id).one();
+    if (last !== null && now - last < SEEN_INTERVAL) return;
+    this.sql.exec("UPDATE agents SET last_seen_at=? WHERE id=?", now, id);
+    if (last !== null && this.noticed(`agent-silent:${id}:${last}`)) await this.addNotice(`agent-back:${id}:${last}`, `「${name}」との接続が復旧しました`);
   }
 
   // ---- 通知の受付 ----
@@ -297,6 +323,67 @@ export class Core extends DurableObject<Env> {
   private async contactLost(ev: LineWebhookEvent, lookup: string): Promise<void> {
     const [c] = this.all<{ name: string }>("SELECT name FROM contacts WHERE dest_lookup=? AND enabled=1", lookup);
     if (c) this.insertNotice(`lost:${ev.webhookEventId}`, `LINE の連絡先「${c.name}」に通知を送れなくなりました (グループから外されたか、ブロックされました)`);
+  }
+
+  // ---- 点検と監視 ----
+
+  /** 端末からの毎日の点検。LINE の鍵まで確かめるが、通数は使わない */
+  async recordCheck(deviceId: string, input: CheckInput): Promise<CheckResult> {
+    const lineOk = await this.line.tokenOk();
+    const now = this.deps.now();
+    const d = this.sql.exec<DeviceRow>("SELECT * FROM devices WHERE id=?", deviceId).one();
+    this.sql.exec("UPDATE devices SET last_check_at=?, last_check_json=? WHERE id=?", now, JSON.stringify(input), deviceId);
+    const [missed] = this.all<{ dedup_key: string }>(
+      "SELECT dedup_key FROM notices WHERE dedup_key LIKE ? AND created_at > ? ORDER BY id DESC LIMIT 1", `check-missing:${deviceId}:%`, d.last_check_at ?? 0);
+    if (missed) this.insertNotice(`${missed.dedup_key}:back`, `「${d.name}」の点検が復旧しました`);
+    if (!lineOk) this.insertNotice(`line-token:${jstDay(now)}`, "LINE に接続できないか、アクセストークンが無効です。このままでは緊急通知が届かないおそれがあります");
+    await this.reschedule();
+    return { ok: true, line_ok: lineOk, server_time: isoJst(now) };
+  }
+
+  /** 5 分ごとの見回り。止まった送信を動かし直し、異常を管理者へ知らせ、古い履歴を消す */
+  async sweep(): Promise<void> {
+    const now = this.deps.now();
+    const { checkDeadlineHour, agentSilentMinutes, retentionDays } = this.config;
+    await this.reschedule(); // 後の処理が失敗しても、送信は必ず再開する
+
+    const devices = this.all<DeviceRow>("SELECT id, name, call_name, last_check_at, created_at FROM devices WHERE enabled=1");
+    for (const d of missingChecks(devices, now, checkDeadlineHour)) {
+      this.insertNotice(`check-missing:${d.id}:${jstDay(now)}`, `「${d.name}」から今日の点検が届いていません。停電、回線、機器の電源を確かめてください`);
+    }
+    for (const a of this.all<{ id: string; name: string; last_seen_at: number }>(
+      "SELECT id, name, last_seen_at FROM agents WHERE enabled=1 AND last_seen_at < ?", now - agentSilentMinutes * MINUTE)) {
+      this.insertNotice(`agent-silent:${a.id}:${a.last_seen_at}`, `「${a.name}」との接続が途絶えています。LINE の通知は動いていますが、読み上げは鳴りません`);
+    }
+    this.purge(now - retentionDays * 24 * HOUR);
+    await this.checkQuota(now);
+    await this.reschedule();
+  }
+
+  private async checkQuota(now: number): Promise<void> {
+    const day = jstDay(now);
+    if ((await this.ctx.storage.get<string>("quota_checked")) === day) return;
+    let used: number;
+    try { used = await this.line.consumption(); } catch { return; } // 次の見回りで調べ直す
+    await this.ctx.storage.put("quota_checked", day);
+    if (used >= this.config.lineQuotaWarn) this.insertNotice(`quota:${day.slice(0, 7)}`, `LINE の今月の送信数が ${used} 通になりました。無料枠を使い切ると通知が届きません`);
+  }
+
+  private purge(before: number): void {
+    this.ctx.storage.transactionSync(() => {
+      for (const { id } of this.all<{ id: string }>(
+        "SELECT id FROM events WHERE received_at < ? AND state IN ('replied','closed') LIMIT ?", before, PURGE_BATCH)) {
+        this.sql.exec("DELETE FROM replies WHERE event_id=?", id);
+        this.sql.exec("DELETE FROM deliveries WHERE event_id=?", id);
+        this.sql.exec("DELETE FROM events WHERE id=?", id);
+      }
+      this.sql.exec("DELETE FROM notices WHERE created_at < ? AND status<>'pending'", before);
+      this.sql.exec("DELETE FROM counters WHERE day < ?", utcDay(before));
+    });
+  }
+
+  private noticed(dedupKey: string): boolean {
+    return this.all("SELECT 1 AS x FROM notices WHERE dedup_key=?", dedupKey).length > 0;
   }
 
   // ---- 管理者への通知 ----
