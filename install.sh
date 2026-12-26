@@ -2,6 +2,7 @@
 # 見守りボタンの導入と更新。何度実行してもよい。
 #   ./install.sh core    Cloudflare にコアシステムを配置する
 #   ./install.sh agent   ホームラボの連携プログラムを動かす (任意。podman と systemd のある Linux で、root として)
+#   ./install.sh firmware [setup]   USB でつないだ M5 にプログラムと設定を書き込む (setup だけなら設定のみ)
 # 設定は .env。既存の値は変えず、足りない項目だけを足す。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -153,8 +154,20 @@ install_agent() {
     die "起動を確認できません。journalctl -u mimamori-agent を確かめてください"
 }
 
+install_firmware() {
+    command -v python3 > /dev/null || die "Python 3 を入れてください"
+    local bin=firmware/.venv/bin
+    [ -x "$bin/pio" ] || { python3 -m venv firmware/.venv && "$bin/pip" install -q platformio pyserial; } || die "開発用の部品を入れられませんでした"
+    if [ "${1:-}" != setup ]; then
+        "$bin/pio" run -d firmware -t upload || die "書き込めませんでした"
+        sleep 5 # M5 の再起動を待つ
+    fi
+    "$bin/python" firmware/setup.py
+}
+
 case "${1:-}" in
     core) install_core ;;
     agent) install_agent ;;
-    *) echo "使い方: ./install.sh core | agent" >&2; exit 2 ;;
+    firmware) install_firmware "${2:-}" ;;
+    *) echo "使い方: ./install.sh core | agent | firmware [setup]" >&2; exit 2 ;;
 esac

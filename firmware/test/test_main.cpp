@@ -1,0 +1,150 @@
+#include <cstdio>
+#include <vector>
+#include "checker.h"
+#include "flow.h"
+using namespace mimamori;
+
+static int failures = 0;
+#define CHECK(x) do { if (!(x)) { std::printf("  失敗 %s:%d %s\n", __FILE__, __LINE__, #x); ++failures; } } while (0)
+
+struct Memory : Store {
+  std::optional<Event> saved;
+  void save(const Event& e) override { saved = e; }
+  void clear() override { saved.reset(); }
+};
+
+/** 時計とコアの代役。100 ミリ秒ごとに動かす */
+struct Sim {
+  Memory store;
+  int ids = 0;
+  Flow flow{store, [this] { return "id-" + std::to_string(++ids); }};
+  int64_t now = 0, epoch = 0;
+  bool big = false, side = false;
+  int createStatus = 202, nudgeStatus = 202, pollStatus = 200;
+  std::string state = "notified", text;
+  std::vector<Request> creates;
+  int polls = 0, nudges = 0;
+  std::vector<Sound> sounds;
+  std::vector<Notice> notices;
+
+  void run(int64_t ms) {
+    for (const int64_t end = now + ms; now < end;) {
+      now += 100;
+      flow.tick({now, big, side, epoch ? epoch + now : 0});
+      if (auto r = flow.next(now)) {
+        Reply reply;
+        if (r->kind == Request::Kind::Create) { creates.push_back(*r); reply.status = createStatus; reply.state = "sending"; }
+        else if (r->kind == Request::Kind::Poll) { ++polls; reply = {pollStatus, state, text}; }
+        else { ++nudges; reply.status = nudgeStatus; }
+        flow.result(*r, reply, now);
+      }
+      if (auto s = flow.takeSound(); s != Sound::None) sounds.push_back(s);
+      if (auto n = flow.takeNotice(); n != Notice::None) notices.push_back(n);
+    }
+  }
+  void tap(int64_t ms = 200) { big = true; run(ms); big = false; run(200); }
+  void enterDrill() { side = true; run(3500); side = false; run(200); }
+};
+
+static void test(const char* name, void (*body)()) { const int before = failures; body(); std::printf("%s %s\n", failures == before ? "ok  " : "FAIL", name); }
+
+int main() {
+  test("1 回押すと、5 秒後に 1 件だけ送る", [] {
+    Sim s; s.epoch = 1'800'000'000'000; s.tap();
+    CHECK(s.flow.screen() == Screen::Countdown); CHECK(s.store.saved);
+    s.run(4000); CHECK(s.creates.empty());
+    s.run(2500); CHECK(s.creates.size() == 1); CHECK(s.flow.screen() == Screen::Sent);
+    CHECK(s.creates[0].event.pressedEpochMs == s.epoch + 100); CHECK(s.creates[0].elapsedMs >= 5000);
+    s.run(600'000); CHECK(s.creates.size() == 1);
+  });
+  test("連打しても取り消されず、1 件だけ送る", [] { Sim s; for (int i = 0; i < 30; ++i) s.tap(100); s.run(6000); CHECK(s.creates.size() == 1); });
+  test("最初から押し続けても取り消されない", [] { Sim s; s.big = true; s.run(8000); CHECK(s.creates.size() == 1); });
+  test("一度離してから 2 秒長押しすると取り消し、何も送らない", [] {
+    Sim s; s.tap(); s.big = true; s.run(2100); CHECK(s.flow.screen() == Screen::Canceled); CHECK(!s.store.saved);
+    s.big = false; s.run(60'000); CHECK(s.creates.empty()); CHECK(s.flow.screen() == Screen::Idle); CHECK(s.sounds.back() == Sound::Canceled);
+  });
+  test("5 秒の時点で長押しの途中なら待ち、2 秒に達したら取り消す", [] {
+    Sim s; s.tap(); s.run(4000); s.big = true; s.run(1500); CHECK(s.creates.empty()); s.run(700); CHECK(s.flow.screen() == Screen::Canceled);
+  });
+  test("5 秒の時点で長押しの途中でも、2 秒の前に離せば送る", [] { Sim s; s.tap(); s.run(4000); s.big = true; s.run(1500); s.big = false; s.run(500); CHECK(s.creates.size() == 1); });
+  test("カウントダウン中に電源が切れても、起動後に送る", [] {
+    Sim a; a.tap(); Sim b; b.flow.boot(a.store.saved, 0); b.run(1000);
+    CHECK(b.creates.size() == 1); CHECK(b.creates[0].event.id == "id-1"); CHECK(b.creates[0].elapsedMs == -1);
+  });
+  test("届くまで同じ ID で再送し、60 秒で電話を案内する", [] {
+    Sim s; s.createStatus = 0; s.tap(); s.run(55'000); CHECK(s.flow.screen() == Screen::Sending);
+    s.run(15'000); CHECK(s.flow.screen() == Screen::Unreachable); CHECK(s.sounds.back() == Sound::Unreachable);
+    const auto n = s.creates.size(); s.run(300'000); CHECK(s.creates.size() - n >= 9 && s.creates.size() - n <= 11);
+    s.createStatus = 202; s.run(40'000); CHECK(s.flow.screen() == Screen::Sent);
+    for (auto& c : s.creates) CHECK(c.event.id == "id-1");
+  });
+  test("コアが受け付けても、LINE が受け付けるまで「送りました」と出さない", [] {
+    Sim s; s.state = "sending"; s.tap(); s.run(20'000); CHECK(s.flow.screen() == Screen::Sending); s.run(60'000); CHECK(s.flow.screen() == Screen::Unreachable);
+    s.state = "notified"; s.run(4000); CHECK(s.flow.screen() == Screen::Sent);
+  });
+  test("返答を表示し、保存を消す。後から来た返答にも替える", [] {
+    Sim s; s.tap(); s.run(10'000); s.state = "replied"; s.text = "太郎さんが確認しました"; s.run(4000);
+    CHECK(s.flow.screen() == Screen::Replied); CHECK(s.flow.replyText() == s.text); CHECK(!s.store.saved); CHECK(s.sounds.back() == Sound::Replied);
+    s.text = "花子さんが向かいます"; s.run(4000); CHECK(s.flow.replyText() == s.text);
+    s.run(31 * 60'000); CHECK(s.flow.screen() == Screen::Idle);
+  });
+  test("返答待ちの間に押すと、カウントダウンなしで再通知する", [] {
+    Sim s; s.tap(); s.run(10'000); s.tap(); s.run(500); CHECK(s.nudges == 1); CHECK(s.creates.size() == 1); CHECK(s.notices.back() == Notice::NudgeDone);
+    s.nudgeStatus = 429; s.tap(); s.run(500); CHECK(s.notices.back() == Notice::NudgeTooSoon);
+    s.nudgeStatus = 0; s.tap(); s.run(500); s.nudgeStatus = 202; s.run(5000); CHECK(s.notices.back() == Notice::NudgeDone);
+  });
+  test("返答の後に押すと、新しい通知になる", [] { Sim s; s.tap(); s.run(8000); s.state = "replied"; s.text = "x"; s.run(4000); s.tap(); s.run(6000); CHECK(s.creates.size() == 2); CHECK(s.creates[1].event.id == "id-2"); });
+  test("確認の間隔は、10 分まで 3 秒、30 分まで 15 秒、以後 60 秒", [] {
+    Sim s; s.tap(); s.run(590'000); CHECK(s.polls >= 180 && s.polls <= 200); int n = s.polls; s.run(20 * 60'000); CHECK(s.polls - n >= 75 && s.polls - n <= 85);
+    n = s.polls; s.run(60 * 60'000); CHECK(s.polls - n >= 58 && s.polls - n <= 62);
+  });
+  test("コアが通知を忘れていたら、送り直す", [] { Sim s; s.tap(); s.run(8000); s.pollStatus = 404; s.run(4000); CHECK(s.creates.size() >= 2); CHECK(s.creates[1].event.id == "id-1"); });
+  test("ID が他の端末と重なったら、新しい ID で送る", [] { Sim s; s.createStatus = 409; s.tap(); s.run(5300); s.createStatus = 202; s.run(5000); CHECK(s.creates.back().event.id != "id-1"); CHECK(s.flow.screen() == Screen::Sent); });
+  test("対応済みになったら終わる", [] { Sim s; s.tap(); s.run(8000); s.state = "closed"; s.run(4000); CHECK(s.flow.screen() == Screen::Closed); CHECK(!s.store.saved); s.run(60'000); CHECK(s.flow.screen() == Screen::Idle); });
+  test("横ボタン 3 秒で訓練に入り、訓練として送り、保存しない", [] {
+    Sim s; s.enterDrill(); CHECK(s.flow.screen() == Screen::DrillReady); s.tap(); CHECK(s.flow.drill()); CHECK(!s.store.saved); s.run(6000);
+    CHECK(s.creates.size() == 1 && s.creates[0].event.drill); CHECK(s.flow.screen() == Screen::Sent); s.run(181'000); CHECK(s.flow.screen() == Screen::Idle); CHECK(!s.flow.drill());
+  });
+  test("横ボタンを短く押しても、10 秒以上押しても訓練に入らない", [] { Sim s; s.side = true; s.run(1000); s.side = false; s.run(200); CHECK(s.flow.screen() == Screen::Idle); s.side = true; s.run(10'500); s.side = false; s.run(200); CHECK(s.flow.screen() == Screen::Idle); });
+  test("訓練は 3 分操作がなければ戻る", [] { Sim s; s.enterDrill(); s.run(181'000); CHECK(s.flow.screen() == Screen::Idle); });
+  test("訓練の送信後に押すと、本番のカウントダウンになる", [] { Sim s; s.enterDrill(); s.tap(); s.run(8000); s.tap(); CHECK(!s.flow.drill()); CHECK(s.store.saved); s.run(6000); CHECK(s.creates.size() == 2 && !s.creates[1].event.drill); });
+  test("訓練が届かない間も、押せばすぐ本番になる", [] { Sim s; s.createStatus = 0; s.enterDrill(); s.tap(); s.run(8000); CHECK(s.flow.screen() == Screen::Sending); s.tap(); CHECK(s.flow.screen() == Screen::Countdown); CHECK(!s.flow.drill()); });
+  test("訓練を取り消したら、次に押すと本番になる", [] { Sim s; s.enterDrill(); s.tap(); s.big = true; s.run(2100); s.big = false; s.run(200); s.tap(); CHECK(!s.flow.drill()); CHECK(s.flow.screen() == Screen::Countdown); });
+  test("本番の返答待ちの間は、訓練に入れない", [] { Sim s; s.tap(); s.run(8000); s.enterDrill(); CHECK(s.flow.screen() == Screen::Sent); });
+  test("終わった通知への遅れた応答で、新しい通知の画面が変わらない", [] {
+    Memory m; int n = 0; Flow f(m, [&] { return std::to_string(++n); }); int64_t t = 0;
+    auto go = [&](bool big, int64_t ms) { for (int64_t e = t + ms; t < e;) f.tick({t += 100, big, false, 0}); };
+    go(false, 100); go(false, 100); f.boot(Event{"old", 0, true}, t); auto old = f.next(t); CHECK(old.has_value());
+    go(true, 200); f.result(*old, {200, "replied", "古い返答"}, t); CHECK(f.screen() == Screen::Countdown);
+  });
+
+  test("起動後と毎日 10 時に点検する", [] {
+    Checker c(5, false); CHECK(!c.due({1000, 1, 600}, false)); CHECK(c.due({6000, 1, 540}, false)); CHECK(!c.due({7000, 1, 540}, false)); c.result(true, {8000, 1, 540});
+    CHECK(!c.due({9000, 1, 604}, false)); CHECK(!c.due({9000, 1, 606}, true)); CHECK(c.due({9000, 1, 606}, false)); c.result(true, {9500, 1, 606});
+    CHECK(!c.due({10'000'000, 1, 1200}, false)); CHECK(!c.due({10'000'000, 2, 604}, false)); CHECK(c.due({10'000'000, 2, 605}, false));
+  });
+  test("4 回失敗したら 1 回だけ再起動し、それでもだめなら警報にする", [] {
+    Checker a(0, false); int64_t t = 6000; int tries = 0;
+    while (!a.wantsRestart() && tries < 20) { if (a.due({t, 1, 700}, false)) { ++tries; a.result(false, {t, 1, 700}); } t += 1000; }
+    CHECK(tries == 4); CHECK(!a.failed());
+    Checker b(0, true); tries = 0; t = 6000;
+    while (!b.failed() && tries < 20) { if (b.due({t, 1, 700}, false)) { ++tries; b.result(false, {t, 1, 700}); } t += 1000; }
+    CHECK(tries == 4); CHECK(!b.wantsRestart());
+    CHECK(!b.due({t + 200'000, 1, 700}, false)); CHECK(b.due({t + 300'000, 1, 700}, false)); b.result(true, {t + 300'000, 1, 700}); CHECK(!b.failed());
+  });
+  test("警報は 9 時から 20 時に 30 分ごと、10 秒。通知の処理中は鳴らさない", [] {
+    Checker c(0, true); int64_t t = 6000;
+    while (!c.failed()) { if (c.due({t, 1, 700}, false)) c.result(false, {t, 1, 700}); t += 1000; }
+    CHECK(!c.alarm({t, 1, 539}, false)); CHECK(!c.alarm({t, 1, 1200}, false)); CHECK(!c.alarm({t, -1, -1}, false)); CHECK(!c.alarm({t, 1, 600}, true));
+    CHECK(c.alarm({t, 1, 600}, false)); CHECK(c.alarm({t + 9900, 1, 600}, false)); CHECK(!c.alarm({t + 10'000, 1, 600}, false));
+    CHECK(!c.alarm({t + 1'799'000, 1, 629}, false)); CHECK(c.alarm({t + 1'800'000, 1, 630}, false));
+  });
+  test("警報中の押下は音だけを止め、次の押下は緊急通知に渡す", [] {
+    Checker c(0, true); int64_t t = 6000;
+    while (!c.failed()) { if (c.due({t, 1, 700}, false)) c.result(false, {t, 1, 700}); t += 1000; }
+    CHECK(c.alarm({t, 1, 700}, false)); CHECK(!c.filter(true, {t, 1, 700})); CHECK(!c.alarm({t, 1, 700}, false)); CHECK(!c.filter(true, {t + 3000, 1, 700})); CHECK(!c.filter(false, {t + 3100, 1, 700}));
+    CHECK(c.filter(true, {t + 4000, 1, 700})); CHECK(!c.alarm({t + 3'600'000, 1, 760}, false)); CHECK(c.alarm({t + 90'000'000, 2, 600}, false));
+  });
+  std::printf("%s\n", failures ? "失敗あり" : "すべて成功");
+  return failures ? 1 : 0;
+}
