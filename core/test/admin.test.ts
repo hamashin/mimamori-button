@@ -175,3 +175,40 @@ describe("アイコンの公開", () => {
     expect((await call("/admin/line-icon-green.png")).status).toBe(403);
   });
 });
+
+describe("電話の設定", () => {
+  it("発信スマホと掛け先を登録し、順番を決めて試せる。番号は末尾 4 桁だけを返す", async () => {
+    const device = await seedHome(ctx, ["G1"]);
+    const caller = (await (await admin("/callers", { name: "発信スマホ" })).json()) as any;
+    expect(caller.bearer).toMatch(/^cal_[\w-]+\.[\w-]+$/);
+    const add = async (name: string, number: unknown) => admin("/phones", { name, number });
+    const phone = (await (await add("太郎", "090-0000-1234")).json()) as any;
+    expect((await add("太郎", "09000001234")).status).toBe(409);
+    for (const n of ["110", "0120123456", "", 5]) expect((await add("x", n)).status).toBe(400);
+
+    expect((await admin(`/devices/${device.id}/phones`, [phone.id], "PUT")).status).toBe(200);
+    expect((await admin(`/devices/${device.id}/phones`, [phone.id, phone.id], "PUT")).status).toBe(400);
+    expect((await admin(`/devices/${device.id}/phones`, ["ph_x"], "PUT")).status).toBe(400);
+    expect((await admin(`/devices/dev_x/phones`, [], "PUT")).status).toBe(404);
+    expect((await admin(`/phones/${phone.id}/test`, {})).status).toBe(200);
+    expect((await admin(`/phones/${phone.id}`, { monthly: true }, "PATCH")).status).toBe(200);
+    expect((await admin(`/callers/${caller.id}`, { sim_due: "2037-02-28" }, "PATCH")).status).toBe(200);
+    for (const sim_due of ["2037-02-30", "明日", 5]) expect((await admin(`/callers/${caller.id}`, { sim_due }, "PATCH")).status).toBe(400);
+
+    const s = await state();
+    expect(s.phones).toEqual([{ id: phone.id, name: "太郎", enabled: true, monthly: true, last4: "1234" }]);
+    expect(s.callers[0]).toMatchObject({ name: "発信スマホ", sim_due: "2037-02-28", last_seen_at: null });
+    expect(s.devices[0].phones).toEqual([phone.id]);
+    expect(s.phone_tests).toHaveLength(1);
+    expect(JSON.stringify(s)).not.toContain("0000123");
+    expect(JSON.stringify(s)).not.toContain(caller.bearer.split(".")[1]);
+  });
+
+  it("使わなくした発信スマホの鍵は通らない", async () => {
+    const caller = (await (await admin("/callers", { name: "発信スマホ" })).json()) as any;
+    const poll = () => call("/v1/caller/poll", { auth: `Bearer ${caller.bearer}`, body: { battery: 50, charging: false, in_service: true, app: "t" } });
+    expect((await poll()).status).toBe(200);
+    await admin(`/callers/${caller.id}`, { enabled: false }, "PATCH");
+    expect((await poll()).status).toBe(401);
+  });
+});

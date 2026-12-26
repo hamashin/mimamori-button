@@ -25,6 +25,18 @@ CREATE INDEX deliveries_due ON deliveries(status, next_attempt_at);
 CREATE INDEX events_state ON events(state, next_step_at);
 `, `
 ALTER TABLE contacts ADD COLUMN lost_at INTEGER;
+`, `
+CREATE TABLE callers(id TEXT PRIMARY KEY, name TEXT NOT NULL, salt TEXT NOT NULL, hash TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1, last_seen_at INTEGER, status_json TEXT, no_service_since INTEGER, sim_due TEXT, created_at INTEGER NOT NULL);
+CREATE TABLE phones(id TEXT PRIMARY KEY, name TEXT NOT NULL, number_enc TEXT NOT NULL, number_lookup TEXT NOT NULL UNIQUE,
+  enabled INTEGER NOT NULL DEFAULT 1, monthly INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+CREATE TABLE phone_routes(device_id TEXT NOT NULL REFERENCES devices(id), phone_id TEXT NOT NULL REFERENCES phones(id),
+  position INTEGER NOT NULL, PRIMARY KEY(device_id, phone_id));
+CREATE TABLE calls(n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, event_id TEXT, phone_id TEXT NOT NULL, caller_id TEXT,
+  round INTEGER NOT NULL, kind TEXT NOT NULL, status TEXT NOT NULL, created_at INTEGER NOT NULL, assigned_at INTEGER, answered_at INTEGER, ended_at INTEGER);
+CREATE INDEX calls_event ON calls(event_id);
+CREATE INDEX calls_open ON calls(ended_at);
+CREATE INDEX calls_phone ON calls(phone_id, ended_at);
 `];
 
 /** 未適用の版だけを順に適用し、適用後の版番号を返す。版ごとに取り消し可能なまとまりとして実行する */

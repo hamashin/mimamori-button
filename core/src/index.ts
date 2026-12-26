@@ -4,11 +4,12 @@ import { admin } from "./admin";
 import { loadConfig } from "./config";
 import { coreStub, type CheckInput, type CreateEventInput, type LineWebhookEvent } from "./core";
 import { verifySignature } from "./line";
+import { CALL_REPORTS, type CallerStatus, type CallReport } from "./phone";
 import type { Env } from "./types";
 
 export { Core } from "./core";
 
-type App = { Bindings: Env; Variables: { deviceId: string } };
+type App = { Bindings: Env; Variables: { deviceId: string; callerId: string } };
 const DEVICE_BODY_MAX = 4096;
 const WEBHOOK_BODY_MAX = 256 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,6 +38,12 @@ function parseCheck(b: Record<string, unknown> | null): CheckInput | null {
   return { firmware: b.firmware, rssi: b.rssi as number, battery: battery as number | null };
 }
 
+function parseCaller(b: Record<string, unknown> | null): CallerStatus | null {
+  if (!b || !Number.isSafeInteger(b.battery) || typeof b.charging !== "boolean" || typeof b.in_service !== "boolean" || typeof b.app !== "string" || b.app.length > 32) return null;
+  const incoming = typeof b.incoming_at === "string" ? Date.parse(b.incoming_at) : NaN;
+  return { battery: b.battery as number, charging: b.charging, in_service: b.in_service, app: b.app, incoming_at: Number.isNaN(incoming) ? null : incoming };
+}
+
 const app = new Hono<App>();
 
 /** 設定に不足があれば 500。配置の直後に気づけるようにする */
@@ -55,6 +62,12 @@ app.use("/v1/events/*", requireDevice);
 app.use("/v1/checks", requireDevice);
 app.use("/v1/agent/*", async (c, next) => {
   if (!(await coreStub(c.env).authenticate(c.req.header("authorization") ?? null, "agent"))) return c.json({ error: "unauthorized" }, 401);
+  await next();
+});
+app.use("/v1/caller/*", async (c, next) => {
+  const id = await coreStub(c.env).authenticate(c.req.header("authorization") ?? null, "caller");
+  if (!id) return c.json({ error: "unauthorized" }, 401);
+  c.set("callerId", id);
   await next();
 });
 app.use("/v1/*", bodyLimit({ maxSize: DEVICE_BODY_MAX, onError: (c) => c.json({ error: "too_large" }, 413) }));
@@ -83,6 +96,17 @@ app.post("/v1/checks", async (c) => {
 
 app.get("/v1/agent/open-events", async (c) => c.json({ events: await coreStub(c.env).openEvents() }));
 app.get("/v1/agent/backup", async (c) => c.json(await coreStub(c.env).exportBackup()));
+
+app.post("/v1/caller/poll", async (c) => {
+  const status = parseCaller(await jsonBody(c));
+  return status ? c.json(await coreStub(c.env).pollCaller(c.get("callerId"), status)) : c.json({ error: "invalid" }, 400);
+});
+app.post("/v1/caller/calls/:id", async (c) => {
+  const status = (await jsonBody(c))?.status;
+  if (typeof status !== "string" || !CALL_REPORTS.includes(status)) return c.json({ error: "invalid" }, 400);
+  const proceed = await coreStub(c.env).reportCall(c.get("callerId"), c.req.param("id"), status as CallReport);
+  return proceed === null ? c.json({ error: "not_found" }, 404) : c.json({ continue: proceed });
+});
 
 app.route("/admin", admin);
 

@@ -38,6 +38,15 @@
       <li><a href="/admin/line-icon-gray.png" download="mimamori-line-icon-gray.png" aria-label="灰のアイコンをダウンロード"><img src="/admin/line-icon-gray.png" alt="" width="56" height="56" loading="lazy">灰</a></li>
     </ul>
   </section>
+  <section aria-labelledby="h-phones">
+    <div class="head"><h2 id="h-phones">電話</h2><button type="button" data-action="add-phone">掛け先を追加</button></div>
+    <p class="sub">LINE で返答がないときに、発信スマホから順番に電話をかけます。使わなくても LINE の通知は動きます。</p>
+    <ul id="phones" class="rows"></ul>
+    <div class="head"><h3>発信スマホ</h3><button type="button" class="quiet" data-action="add-caller">発信スマホを追加</button></div>
+    <ul id="callers" class="rows"></ul>
+    <h3>試しの発信</h3>
+    <ul id="phone-tests" class="rows"></ul>
+  </section>
   <section aria-labelledby="h-history"><h2 id="h-history">履歴</h2><ol id="history" class="rows"></ol></section>
   <section aria-labelledby="h-system">
     <div class="head"><h2 id="h-system">ホームラボ・控え</h2><button type="button" data-action="add-agent">ホームラボを追加</button></div>

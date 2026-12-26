@@ -13,6 +13,7 @@ const ERRORS = {
   invalid: "入力の内容を確かめてください。", no_primary: "主な連絡先が 1 つもなくなるため、変更できません。",
   not_empty: "すでにデータがあります。置き換える場合は、下の項目に印を付けてください。", not_found: "見つかりません。画面を読み直してください。",
   wrong_key: "書き出したときと暗号鍵が違うため、戻せません。元の ENCRYPTION_KEY を設定してから、もう一度お試しください。",
+  bad_number: "この番号には電話をかけられません。0 から始まる固定電話か携帯電話の番号を入れてください。", duplicate: "この番号は登録済みです。",
   webhook_failed: "届けられませんでした。.env の ADMIN_WEBHOOK_URL を確かめてください。",
 };
 async function api(path, method = "GET", body) {
@@ -30,6 +31,7 @@ const button = (text, onclick, className = "quiet") => h("button", { type: "butt
 const STATES = { sending: "送信中", notified: "返答待ち", replied: "返答あり", closed: "終了" };
 const KINDS = { first: "初回", renotify: "再通知", nudge: "再押下", share: "返答の知らせ" };
 const RESULTS = { accepted: "送信済み", pending: "送信待ち", failed: "失敗", cancelled: "取り消し" };
+const CALLS = { queued: "待機中", assigned: "かける直前", dialing: "呼び出し中", answered: "通話中", done: "出た", no_answer: "出なかった", failed: "失敗", cancelled: "中止" };
 const isOpen = (e) => e.state === "sending" || e.state === "notified";
 
 /** 入力の窓を開く。onOk が値を返したら、その内容を続けて表示する */
@@ -70,6 +72,49 @@ function editDialog(kind, item) {
   openDialog({
     title: `「${item.name}」の変更`, body: [name.el, call?.el, enabled.el].filter(Boolean), ok: "保存",
     onOk: () => api(`/${kind}/${item.id}`, "PATCH", { name: name.input.value, ...(call && { call_name: call.input.value }), enabled: enabled.input.checked }).then(() => null),
+  });
+}
+
+function callerDialog(caller) {
+  const [name, enabled] = [field("名前", caller.name), check("使う", caller.enabled)];
+  const due = h("input", { type: "date", value: caller.sim_due ?? "" });
+  openDialog({
+    title: `「${caller.name}」の変更`, ok: "保存",
+    body: [name.el, enabled.el, h("label", {}, "SIM の次の手続きの日 (なければ空)", due), h("p", { className: "sub" }, "使わないと止まる SIM のために、期限の前に管理者へ知らせます。")],
+    onOk: () => api(`/callers/${caller.id}`, "PATCH", { name: name.input.value, enabled: enabled.input.checked, sim_due: due.value || null }).then(() => null),
+  });
+}
+
+function phoneDialog(phone) {
+  const [name, enabled, monthly] = [field("名前", phone.name), check("使う", phone.enabled), check("毎月 1 日の 11 時ごろ、試しに電話をかける", phone.monthly)];
+  openDialog({
+    title: `「${phone.name}」の変更`, ok: "保存", body: [name.el, enabled.el, monthly.el],
+    onOk: () => api(`/phones/${phone.id}`, "PATCH", { name: name.input.value, enabled: enabled.input.checked, monthly: monthly.input.checked }).then(() => null),
+  });
+}
+
+function testCallDialog(phone) {
+  openDialog({
+    title: "試しに電話をかける", ok: "電話をかける", danger: true,
+    body: [h("p", {}, `発信スマホから「${phone.name}」へ、1 回だけ電話をかけます。相手が出ると通話料がかかります。`)],
+    onOk: () => api(`/phones/${phone.id}/test`, "POST", {}).then(() => null),
+  });
+}
+
+function phoneRoutesDialog(device, phones) {
+  const usable = phones.filter((p) => p.enabled);
+  const selects = usable.map((_, i) => h("select", {}, h("option", { value: "" }, "かけない"),
+    ...usable.map((p) => h("option", { value: p.id, selected: device.phones.filter((id) => usable.some((u) => u.id === id))[i] === p.id }, p.name))));
+  openDialog({
+    title: `「${device.name}」で電話をかける順番`, ok: usable.length ? "保存" : null,
+    body: usable.length ? [h("p", { className: "sub" }, "LINE で返答がないときに、上から順にかけます。"), ...selects.map((s, i) => h("label", { className: "route" }, `${i + 1} 番目`, s))]
+      : [h("p", {}, "先に「電話」で掛け先を追加してください。")],
+    onOk: async () => {
+      const ids = selects.map((s) => s.value).filter(Boolean);
+      if (new Set(ids).size !== ids.length) throw new Error("同じ人を 2 回選んでいます。");
+      await api(`/devices/${device.id}/phones`, "PUT", ids);
+      return null;
+    },
   });
 }
 
@@ -115,6 +160,18 @@ const ACTIONS = {
     const name = field("名前", "ホームラボ");
     openDialog({ title: "ホームラボを追加", body: [name.el], ok: "追加", onOk: async () => showKey("ホームラボの鍵", (await api("/agents", "POST", { name: name.input.value })).bearer) });
   },
+  "add-caller"() {
+    const name = field("名前", "発信スマホ");
+    openDialog({ title: "発信スマホを追加", body: [name.el], ok: "追加", onOk: async () => showKey("発信スマホの鍵", (await api("/callers", "POST", { name: name.input.value })).bearer) });
+  },
+  "add-phone"() {
+    const [name, number] = [field("名前", "", "太郎"), field("電話番号", "", "090-0000-0000")];
+    number.input.type = "tel";
+    openDialog({
+      title: "掛け先を追加", body: [name.el, number.el, h("p", { className: "sub" }, "緊急のときに電話がかかることを、本人に伝えてから登録してください。番号は暗号化して保存し、後からは末尾 4 桁だけを表示します。")], ok: "追加",
+      onOk: () => api("/phones", "POST", { name: name.input.value, number: number.input.value }).then(() => null),
+    });
+  },
   "add-contact"() {
     const name = field("名前", "", "親族グループ");
     openDialog({
@@ -157,6 +214,9 @@ function problems(s) {
     if (d.last_check_at && minutesSince(d.last_check_at, s.now) > 25 * 60) list.push(`「${d.name}」の点検が届いていません`);
   }
   for (const a of s.agents.filter((x) => x.enabled && x.last_seen_at)) if (minutesSince(a.last_seen_at, s.now) > 15) list.push(`「${a.name}」との接続が途絶えています`);
+  for (const c of s.callers.filter((x) => x.enabled && x.last_seen_at)) if (minutesSince(c.last_seen_at, s.now) > 15) list.push(`「${c.name}」との接続が途絶えています。電話がかかりません`);
+  for (const p of s.phones.filter((x) => x.enabled && x.last4 === null)) list.push(`「${p.name}」の電話番号を読み取れません`);
+  if (s.devices.some((d) => d.enabled && d.phones.length) && !s.callers.some((c) => c.enabled)) list.push("電話の順番を決めていますが、使える発信スマホがありません");
   for (const c of s.contacts.filter((x) => x.enabled && x.lost)) list.push(`「${c.name}」に LINE が届きません。ブロックを解除してもらうか、グループに招待し直してください`);
   if (!s.webhook_ok) list.push("管理者への通知が届いていません");
   if (s.line.used !== null && s.line.used >= s.line.warn) list.push("LINE の送信数が残り少なくなっています");
@@ -180,17 +240,31 @@ function render(s) {
     h("dt", {}, "表示した時刻"), h("dd", {}, when(s.now)));
 
   const names = new Map(s.contacts.map((c) => [c.id, c.name]));
+  const phoneNames = new Map(s.phones.map((p) => [p.id, p.name]));
   const tier = (d, t) => d.routes.filter((r) => r.tier === t).map((r) => names.get(r.contact_id)).join("、") || "なし";
   $("devices").replaceChildren(...(s.devices.length ? s.devices.map((d) => h("li", { className: d.enabled ? "" : "off" },
     h("div", {}, h("p", {}, h("strong", {}, d.name), ` (${d.call_name})`),
       h("p", { className: "sub" }, `主な連絡先: ${tier(d, "primary")} / 予備: ${tier(d, "backup")}`),
+      d.phones.length > 0 && h("p", { className: "sub" }, `電話の順番: ${d.phones.map((id) => phoneNames.get(id)).join(" → ")}`),
       h("p", { className: "sub" }, `最後の点検: ${when(d.last_check_at)}${d.last_check ? `、電波 ${d.last_check.rssi} dBm、版 ${d.last_check.firmware}` : ""}`)),
-    h("div", { className: "actions" }, button("通知先", () => routesDialog(d, s.contacts)), d.enabled && button("訓練", () => drillDialog(d), "quiet red"), button("変更", () => editDialog("devices", d)))))
+    h("div", { className: "actions" }, button("通知先", () => routesDialog(d, s.contacts)), button("電話", () => phoneRoutesDialog(d, s.phones)), d.enabled && button("訓練", () => drillDialog(d), "quiet red"), button("変更", () => editDialog("devices", d)))))
     : [empty("端末はまだありません。先に連絡先を追加してから、端末を追加してください。")]));
 
   $("contacts").replaceChildren(...(s.contacts.length ? s.contacts.map((c) => h("li", { className: c.enabled ? "" : "off" },
     h("div", {}, h("strong", {}, c.name), h("p", { className: "sub" }, c.kind === "line_group" ? "LINE グループ" : "LINE 個人")),
     h("div", { className: "actions" }, button("変更", () => editDialog("contacts", c))))) : [empty("連絡先はまだありません。")]));
+
+  $("phones").replaceChildren(...(s.phones.length ? s.phones.map((p) => h("li", { className: p.enabled ? "" : "off" },
+    h("div", {}, h("strong", {}, p.name), h("p", { className: "sub" }, `${p.last4 === null ? "番号を読み取れません" : `末尾 ${p.last4}`}${p.monthly ? "、毎月 1 日に試す" : ""}`)),
+    h("div", { className: "actions" }, p.enabled && button("試す", () => testCallDialog(p), "quiet red"), button("変更", () => phoneDialog(p))))) : [empty("掛け先はまだありません。")]));
+
+  $("callers").replaceChildren(...(s.callers.length ? s.callers.map((c) => h("li", { className: c.enabled ? "" : "off" },
+    h("div", {}, h("strong", {}, c.name), h("p", { className: "sub" }, `最後の接続: ${when(c.last_seen_at)}${c.status ? `、電池 ${c.status.battery}%${c.status.charging ? " (充電中)" : ""}、${c.status.in_service ? "電波あり" : "圏外"}` : ""}`),
+      c.sim_due && h("p", { className: "sub" }, `SIM の次の手続き: ${c.sim_due}`)),
+    h("div", { className: "actions" }, button("変更", () => callerDialog(c))))) : [empty("発信スマホはまだありません。")]));
+
+  $("phone-tests").replaceChildren(...(s.phone_tests.length ? s.phone_tests.map((t) => h("li", {},
+    h("div", {}, `${when(t.created_at)}  ${t.phone}${t.kind === "monthly" ? " (毎月の確認)" : ""}`), h("div", {}, CALLS[t.status]))) : [empty("試しの発信はまだありません。")]));
 
   $("agents").replaceChildren(...(s.agents.length ? s.agents.map((a) => h("li", { className: a.enabled ? "" : "off" },
     h("div", {}, h("strong", {}, a.name), h("p", { className: "sub" }, `最後の接続: ${when(a.last_seen_at)}`)),
@@ -199,7 +273,8 @@ function render(s) {
   $("history").replaceChildren(...(s.events.length ? s.events.map((e) => h("li", {},
     h("div", {}, h("p", {}, e.drill && h("span", { className: "drill" }, "訓練 "), h("strong", {}, `#${e.number} ${e.call_name}`), `  ${when(e.pressed_at)}`),
       ...e.replies.map((r) => h("p", {}, `${when(r.at)}  ${r.text}`)),
-      h("p", { className: "sub" }, e.deliveries.map((d) => `${d.contact}: ${KINDS[d.kind]} ${RESULTS[d.status]}${d.error ? ` (${d.error})` : ""}`).join("、") || "送信なし")),
+      h("p", { className: "sub" }, e.deliveries.map((d) => `${d.contact}: ${KINDS[d.kind]} ${RESULTS[d.status]}${d.error ? ` (${d.error})` : ""}`).join("、") || "送信なし"),
+      e.calls.length > 0 && h("p", { className: "sub" }, `電話: ${e.calls.map((c) => `${c.phone} ${CALLS[c.status]}`).join("、")}`)),
     h("div", {}, STATES[e.state]))) : [empty("通知はまだありません。")]));
 }
 

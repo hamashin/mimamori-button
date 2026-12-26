@@ -4,6 +4,7 @@ import { decrypt, encrypt, issueCredential, lookupHash, parseBearer, verifyToken
 import { LineClient, type LineSource, type PushResult } from "./line";
 import { migrate } from "./migrations";
 import { jstDay, missingChecks, utcDay, type DeviceRow, checkState } from "./monitor";
+import { Phone, type CallerStatus, type CallJob, type CallReport } from "./phone";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
 import { closedMessage, dateTimeText, honorific, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind, asksStatus, statusText } from "./text";
 import type { AgentEvent, BackupRow, BackupV1, CoreDeps, Env, EventState, EventView, Scope, Tier } from "./types";
@@ -24,7 +25,7 @@ const SEEN_INTERVAL = 5 * MINUTE; // ホームラボの生存を書き込む間�
 const PURGE_BATCH = 100;
 const ANNOUNCE_WINDOW = 2 * MINUTE; // 返答の内容をホームラボに伝え続ける時間
 /** 書き出す表。外部キーの親が先 */
-const BACKUP_TABLES = ["devices", "agents", "contacts", "routes", "events", "deliveries", "replies", "notices"] as const;
+const BACKUP_TABLES = ["devices", "agents", "contacts", "routes", "events", "deliveries", "replies", "notices", "callers", "phones", "phone_routes", "calls"] as const;
 const HISTORY_MAX = 50;
 const ENROLL_LIFETIME = 10 * MINUTE;
 const ENROLL_FAILURES_MAX = 5;
@@ -34,7 +35,7 @@ export interface CreateEventInput { event_id: string; pressed_at: number | null;
 
 export interface CheckInput { firmware: string; rssi: number; battery: number | null }
 export interface CheckResult { ok: true; line_ok: boolean; server_time: string }
-export interface AdminPatch { name?: string; call_name?: string; enabled?: boolean }
+export interface AdminPatch { name?: string; call_name?: string; enabled?: boolean; monthly?: boolean; sim_due?: string | null }
 export interface RouteInput { contact_id: string; tier: Tier }
 export type AdminResult = "ok" | "not_found" | "invalid" | "no_primary";
 export interface LineWebhookEvent {
@@ -61,12 +62,17 @@ const isoJst = (at: number): string => `${new Date(at + 9 * HOUR).toISOString().
 export class Core extends DurableObject<Env> {
   deps: CoreDeps = { now: () => Date.now(), fetch: (input, init) => fetch(input, init), background: (work) => this.ctx.waitUntil(work) };
   private readonly sql: SqlStorage;
+  private readonly phone: Phone;
   /** 登録番号を続けて間違えた送信元。再起動で消えてもよい */
   private readonly enrollFailures = new Map<string, { count: number; until: number }>();
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
+    this.phone = new Phone({
+      sql: this.sql, storage: ctx.storage, deps: () => this.deps, config: () => this.config,
+      notice: (key, text) => this.insertNotice(key, text), noticed: (key) => this.noticed(key),
+    });
     void ctx.blockConcurrencyWhile(async () => { migrate(ctx.storage); });
   }
 
@@ -78,13 +84,13 @@ export class Core extends DurableObject<Env> {
 
   // ---- 認証 ----
 
-  /** 正しい鍵なら端末またはホームラボの ID を返す */
-  async authenticate(header: string | null, kind: "device" | "agent"): Promise<string | null> {
+  /** 正しい鍵なら端末、ホームラボ、発信スマホの ID を返す */
+  async authenticate(header: string | null, kind: "device" | "agent" | "caller"): Promise<string | null> {
     await this.countRequest();
     const given = parseBearer(header);
     if (!given) return null;
     const [row] = this.all<{ salt: string; hash: string }>(
-      `SELECT salt, hash FROM ${kind === "device" ? "devices" : "agents"} WHERE id=? AND enabled=1`, given.id);
+      `SELECT salt, hash FROM ${{ device: "devices", agent: "agents", caller: "callers" }[kind]} WHERE id=? AND enabled=1`, given.id);
     if (!row || !(await verifyToken(given.token, row.salt, row.hash))) return null;
     if (kind === "agent") await this.agentSeen(given.id);
     return given.id;
@@ -404,6 +410,7 @@ export class Core extends DurableObject<Env> {
     if (!valid) return { ok: false, error: "invalid" };
     // 違う鍵で書き出した宛先は読めない。戻しても緊急通知が届かないので断る
     for (const c of b.tables.contacts!) if ((await this.destOf(String(c.dest_enc))) === null) return { ok: false, error: "wrong_key" };
+    for (const p of b.tables.phones!) if (!(await this.phone.readable(String(p.number_enc)))) return { ok: false, error: "wrong_key" };
     const used = ["devices", "contacts", "events"].some((t) => this.all(`SELECT 1 AS x FROM ${t} LIMIT 1`).length > 0);
     if (used && !opts.replace) return { ok: false, error: "not_empty" };
 
@@ -415,6 +422,7 @@ export class Core extends DurableObject<Env> {
           this.sql.exec(`INSERT INTO ${t}(${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`, ...Object.values(row));
         }
         this.sql.exec("UPDATE deliveries SET status='cancelled' WHERE status='pending'");
+        this.sql.exec("UPDATE calls SET status='cancelled', ended_at=? WHERE ended_at IS NULL", this.deps.now());
         this.sql.exec("UPDATE notices SET status='cancelled' WHERE status='pending'");
         this.sql.exec("UPDATE events SET next_step_at=NULL");
         this.sql.exec("UPDATE events SET state='closed' WHERE state IN ('sending','notified')");
@@ -422,6 +430,20 @@ export class Core extends DurableObject<Env> {
     } catch { return { ok: false, error: "invalid" }; } // 値の型や参照が壊れている。まとめて取り消されている
     await this.reschedule();
     return { ok: true };
+  }
+
+  // ---- 電話での呼び出し ----
+
+  async pollCaller(callerId: string, status: CallerStatus): Promise<{ call: CallJob | null; poll_seconds: number; watch_seconds: number }> {
+    const call = await this.phone.poll(callerId, status);
+    await this.reschedule();
+    return { call, poll_seconds: this.config.callPollSeconds, watch_seconds: this.config.callWatchSeconds };
+  }
+
+  async reportCall(callerId: string, id: string, status: CallReport): Promise<boolean | null> {
+    const proceed = this.phone.report(callerId, id, status);
+    await this.reschedule();
+    return proceed;
   }
 
   // ---- 管理画面 ----
@@ -432,7 +454,10 @@ export class Core extends DurableObject<Env> {
     const deliveries = (id: string) => this.all<{ contact: string; kind: string; status: string; error: string | null; attempts: number }>(
       `SELECT COALESCE(c.name, '不明') AS contact, d.kind, d.status, d.last_error AS error, d.attempts
        FROM deliveries d LEFT JOIN contacts c ON c.id = d.contact_id WHERE d.event_id=? ORDER BY d.id`, id);
+    const { callers, phones, tests } = await this.phone.state();
     return {
+      callers: callers.map((c) => ({ ...c, last_seen_at: iso(c.last_seen_at) })), phones,
+      phone_tests: tests.map((t) => ({ ...t, created_at: isoJst(t.created_at) })),
       now: isoJst(this.deps.now()),
       webhook_ok: (this.all<{ status: string }>("SELECT status FROM notices WHERE attempts > 0 AND status<>'cancelled' ORDER BY id DESC LIMIT 1")[0]?.status ?? "sent") === "sent",
       line: { used: (await this.ctx.storage.get<number>("quota_used")) ?? null, warn: this.config.lineQuotaWarn },
@@ -441,13 +466,14 @@ export class Core extends DurableObject<Env> {
         id: d.id, name: d.name, call_name: d.call_name, enabled: !!d.enabled, last_check_at: iso(d.last_check_at),
         last_check: d.last_check_json ? (JSON.parse(d.last_check_json) as CheckInput) : null,
         routes: routes.filter((r) => r.device_id === d.id).map(({ contact_id, tier }) => ({ contact_id, tier })),
+        phones: this.phone.routesOf(d.id),
       })),
       contacts: this.all<{ id: string; name: string; kind: string; enabled: number; lost_at: number | null }>("SELECT id, name, kind, enabled, lost_at FROM contacts ORDER BY created_at, id")
         .map(({ lost_at, ...c }) => ({ ...c, enabled: !!c.enabled, lost: lost_at !== null })),
       agents: this.all<{ id: string; name: string; enabled: number; last_seen_at: number | null }>("SELECT id, name, enabled, last_seen_at FROM agents ORDER BY created_at, id")
         .map((a) => ({ id: a.id, name: a.name, enabled: !!a.enabled, last_seen_at: iso(a.last_seen_at) })),
       events: this.all<EventRow>("SELECT * FROM events ORDER BY number DESC LIMIT ?", HISTORY_MAX)
-        .map((e) => ({ ...this.view(e), drill: !!e.drill, call_name: e.call_name, deliveries: deliveries(e.id) })),
+        .map((e) => ({ ...this.view(e), drill: !!e.drill, call_name: e.call_name, deliveries: deliveries(e.id), calls: this.phone.callsOf(e.id) })),
     };
   }
 
@@ -463,7 +489,16 @@ export class Core extends DurableObject<Env> {
     return { id: c.id, bearer: c.bearer };
   }
 
-  async adminPatch(table: "devices" | "agents" | "contacts", id: string, patch: AdminPatch): Promise<AdminResult> {
+  async createCaller(name: string): Promise<{ id: string; bearer: string }> {
+    const c = await issueCredential("cal");
+    this.sql.exec("INSERT INTO callers(id, name, salt, hash, created_at) VALUES (?, ?, ?, ?, ?)", c.id, name, c.salt, c.hash, this.deps.now());
+    return { id: c.id, bearer: c.bearer };
+  }
+  async createPhone(name: string, number: string) { return this.phone.create(name, number); }
+  async setPhoneRoutes(deviceId: string, phoneIds: string[]): Promise<AdminResult> { return this.phone.setRoutes(deviceId, phoneIds); }
+  async testCall(phoneId: string): Promise<AdminResult> { return this.phone.testCall(phoneId); }
+
+  async adminPatch(table: "devices" | "agents" | "contacts" | "callers" | "phones", id: string, patch: AdminPatch): Promise<AdminResult> {
     if (!this.all(`SELECT 1 AS x FROM ${table} WHERE id=?`, id).length) return "not_found";
     return this.guardPrimary(() => {
       for (const [k, v] of Object.entries(patch)) this.sql.exec(`UPDATE ${table} SET ${k}=? WHERE id=?`, typeof v === "boolean" ? Number(v) : v, id);
@@ -566,6 +601,7 @@ export class Core extends DurableObject<Env> {
     const wrong = configProblems(this.env);
     if (wrong.length) this.insertNotice(`config:${jstDay(now)}`, `設定に誤りがあるため、既定値で動いています: ${wrong.join(", ")}`);
     this.purge(now - retentionDays * 24 * HOUR);
+    await this.runAll([async () => this.phone.sweep(), async () => this.phone.purge(now - retentionDays * 24 * HOUR)]);
     await this.checkQuota(now);
     await this.reschedule();
   }
