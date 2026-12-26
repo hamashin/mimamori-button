@@ -92,10 +92,10 @@ setup_agent() {
     cp "$ROOT/agent/quadlet/mimamori-agent.container.in" "$W/agent/quadlet/"
     mkdir -p "$W/agent/bin"; printf '#!/bin/sh\necho "$2" > "$STUB_LOG/notified"\n' > "$W/agent/bin/notify_failure.sh"
     chmod +x "$W/agent/bin/notify_failure.sh"
-    echo "AGENT_BEARER=agt_x.agent-secret" >> "$W/.env"
+    echo "AGENT_BEARER=agt_abcdefghijkl.agent-secret$(printf 'x%.0s' {1..31})" >> "$W/.env"
     printf '#!/bin/sh\necho 0\n' > "$W/bin/id"
     printf '#!/bin/sh\necho "$*" >> "$STUB_LOG/systemctl.log"\n' > "$W/bin/systemctl"
-    printf '#!/bin/sh\necho "$*" >> "$STUB_LOG/podman.log"\ncase "$1" in exec) exit "${STUB_HEALTHY:-0}";; esac\n' > "$W/bin/podman"
+    printf '#!/bin/sh\necho "$*" >> "$STUB_LOG/podman.log"\ncase "$*" in *--check*) exit "${STUB_CHECK:-0}";; exec*) exit "${STUB_HEALTHY:-0}";; esac\n' > "$W/bin/podman"
     printf '#!/bin/sh\nshift\n"$@"\nrc=$?\n[ -z "$STUB_TIMEOUT" ] || exit 124\nexit $rc\n' > "$W/bin/timeout"
     chmod +x "$W/bin/"*
 }
@@ -104,6 +104,12 @@ run_agent() { (cd "$W" && env PATH="$W/bin:$PATH" STUB_LOG="$W" STUB_TIMEOUT= UN
 setup_agent; sed -i.bak '/^AGENT_BEARER=/d' "$W/.env"; run_agent
 ok "連携: 鍵がなければ、項目名を示して止まる" '[ $RC -ne 0 ] && grep -q AGENT_BEARER "$W/out.txt" && [ ! -e "$W/podman.log" ]'
 ok "連携: 使わない暗号鍵を作らない" '[ -z "$(val ENCRYPTION_KEY)" ]'
+for bad in dev_abcdefghijkl.$(printf 'x%.0s' {1..43}) agt_abcdefghijkl.short; do
+    setup_agent; sed -i.bak "s/^AGENT_BEARER=.*/AGENT_BEARER=$bad/" "$W/.env"; run_agent
+    ok "連携: 端末用や途中で切れた鍵 (${bad%%_*}) は、イメージを作る前に止める" '[ $RC -ne 0 ] && grep -q AGENT_BEARER "$W/out.txt" && ! grep -qF "$bad" "$W/out.txt" && [ ! -e "$W/podman.log" ]'
+done
+setup_agent; run_agent STUB_CHECK=1
+ok "連携: 動いていても、コアにつながらなければ失敗で終わる" '[ $RC -ne 0 ] && grep -q AGENT_BEARER "$W/out.txt"'
 setup_agent; run_agent
 ok "連携: 自動起動の定義を置いて起動する" '[ $RC -eq 0 ] && grep -q "WantedBy=multi-user.target" "$W/units/mimamori-agent.container" && grep -q "restart mimamori-agent" "$W/systemctl.log"'
 ok "連携: 定義に未置換の項目も秘密もない" '! grep -qE "@[A-Z_]+@|agent-secret" "$W/units/mimamori-agent.container" && grep -q "TimeoutStartSec=1200" "$W/units/mimamori-agent.container"'

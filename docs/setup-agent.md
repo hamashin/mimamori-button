@@ -24,7 +24,7 @@
 |---|---|
 | `CORE_HOSTNAME` | コアのホスト名 |
 | `ADMIN_WEBHOOK_URL` | 異常を知らせる先 |
-| `AGENT_BEARER` | 手順 1 の鍵 |
+| `AGENT_BEARER` | 手順 1 の鍵。`agt_` で始まる 60 文字 (`dev_` は端末の鍵) |
 | `AGENT_SAY_URL`、`AGENT_SAY_TOKEN` | 読み上げサーバーの URL と鍵。使わないなら空のまま |
 
 5. もう一度 `./install.sh agent` を実行します。更新も同じです。
