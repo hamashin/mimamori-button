@@ -119,5 +119,6 @@ ok "連携: 時間切れなら知らせて止まる" '[ $RC -ne 0 ] && [ "$(cat 
 setup_agent; run_agent STUB_HEALTHY=1
 ok "連携: 動いていなければ失敗で終わる" '[ $RC -ne 0 ]'
 setup_agent; run
-ok "連携の鍵をコアに渡さない" '[ $RC -eq 0 ] && ! grep -q AGENT_ "$W/secrets.json"'
+ok "連携の鍵をコアに渡さない" '[ $RC -eq 0 ] && ! grep -qE "AGENT_(BEARER|SAY|POLL|BACKUP|TIMEOUT)" "$W/secrets.json"'
+ok "コアが使う項目は、AGENT_ で始まっていても渡す" 'grep -q "\"AGENT_SILENT_MINUTES\":\"15\"" "$W/secrets.json"'
 exit $FAILED

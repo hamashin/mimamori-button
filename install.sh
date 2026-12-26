@@ -104,7 +104,7 @@ install_core() {
         const fs = require("fs");
         const read = (f) => Object.fromEntries(fs.readFileSync(f, "utf8").split(/\r?\n/).map((l) => /^([A-Z_]+)=(.*)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
         const [env, sample] = [read(process.argv[1]), read(process.argv[2])];
-        fs.writeFileSync(process.argv[3], JSON.stringify(Object.fromEntries(Object.keys(sample).filter((k) => k !== "CORE_HOSTNAME" && !k.startsWith("AGENT_")).map((k) => [k, env[k]]))));
+        fs.writeFileSync(process.argv[3], JSON.stringify(Object.fromEntries(Object.keys(sample).filter((k) => k !== "CORE_HOSTNAME" && (k === "AGENT_SILENT_MINUTES" || !k.startsWith("AGENT_"))).map((k) => [k, env[k]]))));
     ' "$ENV_FILE" "$SAMPLE_FILE" "$SECRETS_FILE"
 
     local host
