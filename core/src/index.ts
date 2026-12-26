@@ -54,6 +54,10 @@ const requireDevice = async (c: Context<App>, next: () => Promise<void>) => {
 app.use("/v1/events", requireDevice);
 app.use("/v1/events/*", requireDevice);
 app.use("/v1/checks", requireDevice);
+app.use("/v1/agent/*", async (c, next) => {
+  if (!(await coreStub(c.env).authenticate(c.req.header("authorization") ?? null, "agent"))) return c.json({ error: "unauthorized" }, 401);
+  await next();
+});
 app.use("/v1/*", bodyLimit({ maxSize: DEVICE_BODY_MAX, onError: (c) => c.json({ error: "too_large" }, 413) }));
 
 app.post("/v1/events", async (c) => {
@@ -77,6 +81,9 @@ app.post("/v1/checks", async (c) => {
   const input = parseCheck(await jsonBody(c));
   return input ? c.json(await coreStub(c.env).recordCheck(c.get("deviceId"), input)) : c.json({ error: "invalid" }, 400);
 });
+
+app.get("/v1/agent/open-events", async (c) => c.json({ events: await coreStub(c.env).openEvents() }));
+app.get("/v1/agent/backup", async (c) => c.json(await coreStub(c.env).exportBackup()));
 
 app.post("/line/webhook", bodyLimit({ maxSize: WEBHOOK_BODY_MAX }), async (c) => {
   const raw = await c.req.text();

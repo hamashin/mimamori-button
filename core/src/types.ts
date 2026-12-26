@@ -29,3 +29,7 @@ export interface AgentEvent {
   speech: string;
   reply_speech: string | null;
 }
+
+export type BackupRow = Record<string, string | number | null>;
+/** 書き出した設定と履歴。宛先は暗号化されたまま、鍵はハッシュのまま */
+export interface BackupV1 { version: 1; schema: number; exported_at: string; tables: Record<string, BackupRow[]> }

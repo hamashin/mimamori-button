@@ -5,8 +5,8 @@ import { LineClient, type LineSource } from "./line";
 import { migrate } from "./migrations";
 import { jstDay, missingChecks, utcDay, type DeviceRow } from "./monitor";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
-import { dateTimeText, lineMessage, parseReply, replyText, shareMessage, type EventText, type NoticeKind } from "./text";
-import type { Deps, Env, EventState, EventView, Scope, Tier } from "./types";
+import { dateTimeText, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind } from "./text";
+import type { AgentEvent, BackupRow, BackupV1, Deps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
 const HOUR = 3600 * SECOND;
@@ -20,6 +20,9 @@ const NUDGE_INTERVAL = MINUTE;
 const NAME_TIMEOUT = 3 * SECOND; // 返答を端末に早く出すため、名前の取得は長く待たない
 const SEEN_INTERVAL = 5 * MINUTE; // ホームラボの生存を書き込む間隔
 const PURGE_BATCH = 100;
+const ANNOUNCE_WINDOW = 2 * MINUTE; // 返答の内容をホームラボに伝え続ける時間
+/** 書き出す表。外部キーの親が先 */
+const BACKUP_TABLES = ["devices", "agents", "contacts", "routes", "events", "deliveries", "replies", "notices"] as const;
 const ENROLL_LIFETIME = 10 * MINUTE;
 const ENROLL_FAILURES_MAX = 5;
 const TROUBLE_ATTEMPTS = 2; // この回数失敗したら管理者へ知らせる
@@ -323,6 +326,58 @@ export class Core extends DurableObject<Env> {
   private async contactLost(ev: LineWebhookEvent, lookup: string): Promise<void> {
     const [c] = this.all<{ name: string }>("SELECT name FROM contacts WHERE dest_lookup=? AND enabled=1", lookup);
     if (c) this.insertNotice(`lost:${ev.webhookEventId}`, `LINE の連絡先「${c.name}」に通知を送れなくなりました (グループから外されたか、ブロックされました)`);
+  }
+
+  // ---- ホームラボとの連携 ----
+
+  /** 返答待ちの通知すべてと、終わってから間もない通知 */
+  async openEvents(): Promise<AgentEvent[]> {
+    const rows = this.all<EventRow>(
+      "SELECT * FROM events WHERE state IN ('sending','notified') OR ended_at >= ? ORDER BY number", this.deps.now() - ANNOUNCE_WINDOW);
+    return rows.map((e) => {
+      const last = this.view(e).replies.at(-1);
+      return {
+        event_id: e.id, number: e.number, state: e.state, drill: !!e.drill,
+        speech: speechText(textOf(e)), reply_speech: last ? `${last.text}。` : null,
+      };
+    });
+  }
+
+  private get schemaVersion(): number {
+    return this.sql.exec<{ v: number }>("SELECT MAX(version) AS v FROM schema_version").one().v;
+  }
+
+  async exportBackup(): Promise<BackupV1> {
+    const tables = Object.fromEntries(BACKUP_TABLES.map((t) => [t, this.all<BackupRow>(`SELECT * FROM ${t}`)]));
+    return { version: 1, schema: this.schemaVersion, exported_at: isoJst(this.deps.now()), tables };
+  }
+
+  /** 書き出した内容に戻す。過去の通知を送り直さないように、途中だった送信と再通知は終わらせる */
+  async importBackup(b: BackupV1, opts: { replace: boolean }): Promise<{ ok: true } | { ok: false; error: "invalid" | "not_empty" }> {
+    const known = (t: string) => new Set(this.all<{ name: string }>("SELECT name FROM pragma_table_info(?)", t).map((c) => c.name));
+    const valid = b?.version === 1 && b.schema === this.schemaVersion && BACKUP_TABLES.every((t) => {
+      const columns = known(t);
+      return Array.isArray(b.tables?.[t]) && b.tables[t].every((row) => Object.keys(row).length > 0 && Object.keys(row).every((k) => columns.has(k)));
+    });
+    if (!valid) return { ok: false, error: "invalid" };
+    const used = ["devices", "contacts", "events"].some((t) => this.all(`SELECT 1 AS x FROM ${t} LIMIT 1`).length > 0);
+    if (used && !opts.replace) return { ok: false, error: "not_empty" };
+
+    try {
+      this.ctx.storage.transactionSync(() => {
+        for (const t of [...BACKUP_TABLES].reverse()) this.sql.exec(`DELETE FROM ${t}`);
+        for (const t of BACKUP_TABLES) for (const row of b.tables[t]!) {
+          const keys = Object.keys(row);
+          this.sql.exec(`INSERT INTO ${t}(${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`, ...Object.values(row));
+        }
+        this.sql.exec("UPDATE deliveries SET status='cancelled' WHERE status='pending'");
+        this.sql.exec("UPDATE notices SET status='cancelled' WHERE status='pending'");
+        this.sql.exec("UPDATE events SET next_step_at=NULL");
+        this.sql.exec("UPDATE events SET state='closed' WHERE state IN ('sending','notified')");
+      });
+    } catch { return { ok: false, error: "invalid" }; } // 値の型や参照が壊れている。まとめて取り消されている
+    await this.reschedule();
+    return { ok: true };
   }
 
   // ---- 点検と監視 ----
