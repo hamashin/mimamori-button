@@ -19,8 +19,9 @@ describe("読み上げる通知", () => {
     expect(await open(auth)).toEqual([]);
     const input = eventInput({ elapsed_ms: 0 });
     await ctx.stub.createEvent(d.id, input);
+    await runUntil(ctx, T0);
     expect(await open(auth)).toEqual([{
-      event_id: input.event_id, number: 1, state: "sending", drill: false,
+      event_id: input.event_id, number: 1, state: "notified", drill: false,
       speech: "緊急です。お母さんが21時14分にボタンを押しました。すぐに確認してください。", reply_speech: null,
     }]);
     await runUntil(ctx, T0 + 24 * 60 * MINUTE);

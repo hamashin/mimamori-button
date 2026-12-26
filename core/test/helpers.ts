@@ -34,10 +34,11 @@ export async function setupCore(name = "main") {
   const stub = testEnv.CORE.get(testEnv.CORE.idFromName(name));
   const clock = { now: T0 };
   const http = new FakeHttp();
+  const background: Promise<void>[] = [];
   await runInDurableObject(stub, (core: Core) => {
-    core.deps = { now: () => clock.now, fetch: http.fetch as typeof fetch };
+    core.deps = { now: () => clock.now, fetch: http.fetch as typeof fetch, background: (work) => { background.push(work); } };
   });
-  return { stub, clock, http };
+  return { stub, clock, http, background };
 }
 
 export type Ctx = Awaited<ReturnType<typeof setupCore>>;
@@ -70,7 +71,8 @@ export async function seedHome(ctx: Ctx, primary: string[], backup: string[] = [
 
 /** 指定した時刻まで時計を進めながら、期限の来たアラームを順に動かす */
 export async function runUntil(ctx: Ctx, until: number) {
-  for (let i = 0; i < 2000; i++) {
+  for (let i = 0; i < 5000; i++) {
+    await Promise.all(ctx.background.splice(0)); // 受付の直後に始まった送信が終わるのを待つ
     const at = await runInDurableObject(ctx.stub, (_c, state) => state.storage.getAlarm());
     if (at === null || at > until) { ctx.clock.now = Math.max(ctx.clock.now, until); return; }
     ctx.clock.now = Math.max(ctx.clock.now, at);

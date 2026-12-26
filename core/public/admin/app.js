@@ -12,6 +12,8 @@ function h(tag, props = {}, ...children) {
 const ERRORS = {
   invalid: "入力の内容を確かめてください。", no_primary: "主な連絡先が 1 つもなくなるため、変更できません。",
   not_empty: "すでにデータがあります。置き換える場合は、下の項目に印を付けてください。", not_found: "見つかりません。画面を読み直してください。",
+  wrong_key: "書き出したときと暗号鍵が違うため、戻せません。元の ENCRYPTION_KEY を設定してから、もう一度お試しください。",
+  webhook_failed: "届けられませんでした。.env の ADMIN_WEBHOOK_URL を確かめてください。",
 };
 async function api(path, method = "GET", body) {
   const res = await fetch(`/admin/api${path}`, {
@@ -124,6 +126,12 @@ const ACTIONS = {
       },
     });
   },
+  "test-notice"() {
+    openDialog({
+      title: "管理者への通知を試す", ok: "試しに送る", body: [h("p", {}, "異常を知らせる先に、試しの知らせを 1 通送ります。")],
+      onOk: async () => { await api("/test-notice", "POST", {}); return { title: "送りました", body: [h("p", {}, "届いていることを確かめてください。")] }; },
+    });
+  },
   restore() {
     const file = h("input", { type: "file", accept: "application/json", required: true });
     const replace = check("今の設定と履歴を消して置き換える", false);
@@ -148,6 +156,8 @@ function problems(s) {
     if (d.last_check_at && minutesSince(d.last_check_at, s.now) > 25 * 60) list.push(`「${d.name}」の点検が届いていません`);
   }
   for (const a of s.agents.filter((x) => x.enabled && x.last_seen_at)) if (minutesSince(a.last_seen_at, s.now) > 15) list.push(`「${a.name}」との接続が途絶えています`);
+  for (const c of s.contacts.filter((x) => x.enabled && x.lost)) list.push(`「${c.name}」に LINE が届きません。ブロックを解除してもらうか、グループに招待し直してください`);
+  if (!s.webhook_ok) list.push("管理者への通知が届いていません");
   if (s.line.used !== null && s.line.used >= s.line.warn) list.push("LINE の送信数が残り少なくなっています");
   return list;
 }

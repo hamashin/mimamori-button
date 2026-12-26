@@ -51,6 +51,19 @@ check_required() {
     [ ${#missing[@]} -eq 0 ] || die ".env の次の項目が空です: ${missing[*]} (説明は docs/setup-core.md)"
 }
 
+# コアと同じ検査を配置の前に行う。項目名だけを出し、値は出さない
+check_values() {
+    local bad
+    bad="$(node --input-type=module -e '
+        import { readFileSync } from "node:fs";
+        import { pathToFileURL } from "node:url";
+        const { configProblems } = await import(pathToFileURL("core/src/config.ts").href);
+        const env = Object.fromEntries(readFileSync(process.argv[1], "utf8").split(/\r?\n/).map((l) => /^([A-Z_]+)=(.*)$/.exec(l)).filter(Boolean).map((m) => [m[1], m[2]]));
+        console.log(configProblems(env).join(" "));
+    ' "$ENV_FILE")" || die "設定を検査できません"
+    [ -z "$bad" ] || die ".env の次の項目の値が正しくありません: ${bad} (書き方は .env.sample)"
+}
+
 # 応答の番号が期待どおりになるまで待つ。DNS や証明書の反映に時間がかかることがある
 expect_status() { # URL 正規表現
     local i code=""
@@ -69,6 +82,7 @@ install_core() {
         || die "Node.js ${NODE_MIN} 以上が必要です"
     prepare_env
     check_required
+    check_values
 
     echo "部品を入れて、試験を行います"
     (cd core && npm ci --no-fund --no-audit && npm run --silent typecheck && npm test --silent)

@@ -23,6 +23,8 @@ CREATE TABLE notices(id INTEGER PRIMARY KEY AUTOINCREMENT, dedup_key TEXT NOT NU
 CREATE TABLE counters(day TEXT PRIMARY KEY, requests INTEGER NOT NULL);
 CREATE INDEX deliveries_due ON deliveries(status, next_attempt_at);
 CREATE INDEX events_state ON events(state, next_step_at);
+`, `
+ALTER TABLE contacts ADD COLUMN lost_at INTEGER;
 `];
 
 /** 未適用の版だけを順に適用し、適用後の版番号を返す。版ごとに取り消し可能なまとまりとして実行する */

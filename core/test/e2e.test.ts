@@ -64,9 +64,9 @@ it("7. 返答した直後の問い合わせで端末に出て、再通知が止�
 
 it("8. 返答がなければ、3・6・9・10・20・30 分に再通知する", async () => {
   const d = await seedHome(ctx, ["G1"], ["G2"]);
-  await press(d);
   const seen: [number, string][] = [];
   ctx.http.handler = (c) => { if (c.url.endsWith("/push")) seen.push([Math.round((ctx.clock.now - T0) / MINUTE), c.body.to]); return undefined; };
+  await press(d);
   await at(300);
   const minutes = (to: string) => seen.filter(([, g]) => g === to).map(([m]) => m);
   expect(minutes("G1")).toEqual([0, 3, 6, 9, 10, 20, 30]);

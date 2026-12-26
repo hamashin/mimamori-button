@@ -75,6 +75,9 @@ admin.post("/api/enroll-codes", async (c) => {
 });
 admin.post("/api/events/:id/close", async (c) => respond(c, await coreStub(c.env).closeEvent(c.req.param("id"))));
 
+admin.post("/api/test-notice", async (c) =>
+  (await coreStub(c.env).testNotice()) ? c.json({ ok: true }) : c.json({ error: "webhook_failed" }, 502));
+
 admin.get("/api/backup", async (c) => c.json(await coreStub(c.env).exportBackup()));
 admin.post("/api/restore", async (c) => {
   const b = await body(c);

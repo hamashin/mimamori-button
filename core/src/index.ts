@@ -22,14 +22,12 @@ async function jsonBody(c: Context): Promise<Record<string, unknown> | null> {
 
 function parseEvent(b: Record<string, unknown> | null): CreateEventInput | null {
   if (!b || typeof b.event_id !== "string" || !UUID.test(b.event_id)) return null;
-  const elapsed = b.elapsed_ms ?? null;
-  if (elapsed !== null && !(Number.isSafeInteger(elapsed) && (elapsed as number) >= 0)) return null;
-  const pressed = b.pressed_at ?? null;
-  const at = pressed === null ? null : typeof pressed === "string" ? Date.parse(pressed) : NaN;
-  if (Number.isNaN(at)) return null;
   const drill = b.drill ?? false;
   if (typeof drill !== "boolean") return null;
-  return { event_id: b.event_id.toLowerCase(), pressed_at: at, elapsed_ms: elapsed as number | null, drill };
+  // 時計や計算の不具合で緊急通知を失わないように、不正な時刻は「なし」とみなして受け付ける
+  const elapsed = typeof b.elapsed_ms === "number" && b.elapsed_ms >= 0 ? Math.round(b.elapsed_ms) : null;
+  const pressed = typeof b.pressed_at === "string" ? Date.parse(b.pressed_at) : NaN;
+  return { event_id: b.event_id.toLowerCase(), pressed_at: Number.isNaN(pressed) ? null : pressed, elapsed_ms: elapsed, drill };
 }
 
 function parseCheck(b: Record<string, unknown> | null): CheckInput | null {

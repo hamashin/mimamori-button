@@ -17,7 +17,7 @@ export function retryDelayMs(attempts: number): number {
 /** 押した日時を決める。端末の時刻、経過時間、受信時刻の順に使う */
 export function resolvePressedAt(pressedAt: number | null, elapsedMs: number | null, now: number): { at: number; estimated: boolean } {
   if (pressedAt !== null && pressedAt < now + FUTURE_TOLERANCE && pressedAt > now - PAST_LIMIT) return { at: pressedAt, estimated: false };
-  if (elapsedMs !== null) return { at: now - elapsedMs, estimated: false };
+  if (elapsedMs !== null && elapsedMs < PAST_LIMIT) return { at: now - elapsedMs, estimated: false };
   return { at: now, estimated: true };
 }
 

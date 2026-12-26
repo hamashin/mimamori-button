@@ -2,6 +2,10 @@ import type { Core } from "./core";
 
 /** 時刻と通信。試験で差し替えられるように、直接呼ばずに必ずここを通す */
 export interface Deps { now(): number; fetch: typeof fetch }
+export interface CoreDeps extends Deps {
+  /** 応答を待たせずに続ける処理を引き受ける */
+  background(work: Promise<void>): void;
+}
 
 /** `.env` の項目。値はすべて Worker の Secret として渡る */
 export interface Settings {

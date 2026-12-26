@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config";
+import { configProblems, loadConfig } from "../src/config";
 import { testEnv } from "./helpers";
 
 const validEnv = { ...testEnv };
@@ -25,9 +25,15 @@ describe("loadConfig", () => {
 
   it.each([
     ["RENOTIFY_SCHEDULE", "3:everyone"], ["RENOTIFY_SCHEDULE", "6:primary,3:primary"], ["LINE_QUOTA_WARN", "many"],
-    ["REPLY_LABELS", "a,b,c,d,e"], ["REPLY_LABELS", "二十文字を超える長い長い長い長い長い返答の文言"], ["ENCRYPTION_KEY", "c2hvcnQ="],
-  ])("不正な %s を拒否する", (key, value) =>
-    expect(() => loadConfig({ ...validEnv, [key]: value })).toThrow(key));
+    ["REPLY_LABELS", "a,b,c,d,e"], ["REPLY_LABELS", "二十文字を超える長い長い長い長い長い返答の文言"],
+  ])("不正な %s は、項目名を示して既定値で動く", (key, value) => {
+    const env = { ...validEnv, [key]: value };
+    expect(configProblems(env)).toEqual([key]);
+    expect(loadConfig(env)).toEqual(loadConfig(validEnv)); // 試験用の値は既定値と同じ
+  });
+
+  it("暗号鍵の長さが違えば拒否する", () =>
+    expect(() => loadConfig({ ...validEnv, ENCRYPTION_KEY: "c2hvcnQ=" })).toThrow("ENCRYPTION_KEY"));
 
   it("Access の設定は空でもよい (管理画面が閉じるだけ)", () =>
     expect(loadConfig({ ...validEnv, ACCESS_AUD: "", ACCESS_TEAM_DOMAIN: "" }).accessAud).toBe(""));

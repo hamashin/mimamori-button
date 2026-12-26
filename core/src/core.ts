@@ -1,12 +1,12 @@
 import { DurableObject } from "cloudflare:workers";
-import { loadConfig, type Config } from "./config";
+import { configProblems, loadConfig, type Config } from "./config";
 import { decrypt, encrypt, issueCredential, lookupHash, parseBearer, verifyToken } from "./crypto";
-import { LineClient, type LineSource } from "./line";
+import { LineClient, type LineSource, type PushResult } from "./line";
 import { migrate } from "./migrations";
 import { jstDay, missingChecks, utcDay, type DeviceRow } from "./monitor";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
 import { closedMessage, dateTimeText, honorific, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind } from "./text";
-import type { AgentEvent, BackupRow, BackupV1, Deps, Env, EventState, EventView, Scope, Tier } from "./types";
+import type { AgentEvent, BackupRow, BackupV1, CoreDeps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
 const HOUR = 3600 * SECOND;
@@ -14,6 +14,8 @@ const LEASE = 30 * SECOND; // 送信を始めてから、結果が分からな�
 const DELIVERY_BATCH = 20; // 1 回のアラームで送る数。無料枠の外部通信 50 件に収める
 const NOTICE_BATCH = 10;
 const NOTICE_ATTEMPTS_MAX = 10;
+const EMERGENCY_NOTICE_LIFETIME = 24 * HOUR; // 緊急の内容は、回数ではなくこの時間まで送り直す
+const FAILURE_PAUSE = 5 * SECOND; // 予期しない失敗の後、同じ処理を休みなく繰り返さないための間隔
 const DELIVERY_LIFETIME = 23 * HOUR; // LINE の再試行キーの有効期間 24 時間を超えない
 const DRILL_LIFETIME = 30 * MINUTE;
 const NUDGE_INTERVAL = MINUTE;
@@ -46,7 +48,8 @@ type EventRow = {
 type DeliveryRow = {
   id: number; event_id: string; contact_id: string; kind: NoticeKind; tier: Tier; retry_key: string; body: string; attempts: number; created_at: number;
 };
-type NoticeRow = { id: number; text: string; attempts: number };
+type NoticeRow = { id: number; dedup_key: string; text: string; attempts: number; created_at: number };
+type Dest = { name: string; dest_enc: string; lost_at: number | null };
 
 const textOf = (e: EventRow): EventText =>
   ({ number: e.number, callName: e.call_name, pressedAt: e.pressed_at, timeEstimated: !!e.time_estimated, drill: !!e.drill });
@@ -56,7 +59,7 @@ const isoJst = (at: number): string => `${new Date(at + 9 * HOUR).toISOString().
 
 /** 設定・通知・送信待ちを持つ、ただ 1 つの Durable Object */
 export class Core extends DurableObject<Env> {
-  deps: Deps = { now: () => Date.now(), fetch: (input, init) => fetch(input, init) };
+  deps: CoreDeps = { now: () => Date.now(), fetch: (input, init) => fetch(input, init), background: (work) => this.ctx.waitUntil(work) };
   private readonly sql: SqlStorage;
   /** 登録番号を続けて間違えた送信元。再起動で消えてもよい */
   private readonly enrollFailures = new Map<string, { count: number; until: number }>();
@@ -125,6 +128,7 @@ export class Core extends DurableObject<Env> {
       return row;
     });
     await this.reschedule();
+    this.deps.background(this.flush());
     return this.view(event);
   }
 
@@ -145,13 +149,14 @@ export class Core extends DurableObject<Env> {
       this.enqueue(e, "nudge", backupIncluded(this.config.renotify, e.received_at, now) ? "all" : "primary");
     });
     await this.reschedule();
+    this.deps.background(this.flush());
     return { status: 202, view: this.view(e) };
   }
 
-  /** 時刻の来た再通知を実行する。何段階も過ぎていたら、最後の 1 つだけを行う */
-  private runSteps(now: number): void {
+  /** 時刻の来た再通知を、通知ごとに独立した処理として返す。何段階も過ぎていたら、最後の 1 つだけを行う */
+  private runSteps(now: number): (() => Promise<void>)[] {
     const steps = this.config.renotify;
-    for (const e of this.all<EventRow>("SELECT * FROM events WHERE next_step_at <= ?", now)) {
+    return this.all<EventRow>("SELECT * FROM events WHERE next_step_at <= ?", now).map((e) => async () => {
       this.ctx.storage.transactionSync(() => {
         if (e.drill) {
           this.sql.exec("UPDATE events SET state='closed', ended_at=?, next_step_at=NULL WHERE id=?", now, e.id);
@@ -166,7 +171,7 @@ export class Core extends DurableObject<Env> {
         this.sql.exec("UPDATE events SET step=?, next_step_at=? WHERE id=?", step, next?.at ?? null, e.id);
         if (!next) this.insertNotice(`event:${e.id}:unanswered`, `【緊急】${e.call_name}の通知 #${e.number} (${dateTimeText(e.pressed_at)}) に、まだ誰からも返答がありません`);
       });
-    }
+    });
   }
 
   private cancelPending(eventId: string): void {
@@ -221,11 +226,24 @@ export class Core extends DurableObject<Env> {
        RETURNING id, event_id, contact_id, kind, tier, retry_key, body, attempts, created_at`, now + LEASE, now, DELIVERY_BATCH);
   }
 
+  /** 宛先を取り出す。暗号鍵が変わったなどで読めなければ null */
+  private async destOf(enc: string): Promise<string | null> {
+    try { return await decrypt(enc, this.config.encryptionKey); } catch { return null; }
+  }
+
+  private async push(contact: Dest | undefined, d: DeliveryRow): Promise<PushResult> {
+    if (!contact) return { kind: "failed", error: "連絡先が削除されています" };
+    const to = await this.destOf(contact.dest_enc);
+    if (to === null) return { kind: "failed", error: "宛先を読み取れません。暗号鍵が登録したときと違います" };
+    const result = await this.line.push(to, JSON.parse(d.body), d.retry_key);
+    // LINE は、ブロックした相手への送信にも 200 を返す。届いたことにしない
+    if (result.kind === "accepted" && contact.lost_at !== null) return { kind: "failed", error: "ブロックされているか、グループから外されています" };
+    return result;
+  }
+
   private async deliver(d: DeliveryRow): Promise<void> {
-    const [contact] = this.all<{ name: string; dest_enc: string }>("SELECT name, dest_enc FROM contacts WHERE id=?", d.contact_id);
-    const result = contact
-      ? await this.line.push(await decrypt(contact.dest_enc, this.config.encryptionKey), JSON.parse(d.body), d.retry_key)
-      : { kind: "failed" as const, error: "連絡先が削除されています" };
+    const [contact] = this.all<Dest>("SELECT name, dest_enc, lost_at FROM contacts WHERE id=?", d.contact_id);
+    const result = await this.push(contact, d);
     const now = this.deps.now();
     if (result.kind === "accepted") {
       this.sql.exec("UPDATE deliveries SET status='accepted', accepted_at=?, last_error=NULL WHERE id=?", now, d.id);
@@ -238,7 +256,7 @@ export class Core extends DurableObject<Env> {
       failed ? "failed" : "pending", now + retryDelayMs(d.attempts), result.error, d.id);
     if (d.kind !== "share" && (failed || d.attempts >= TROUBLE_ATTEMPTS)) {
       const event = this.eventRow(d.event_id);
-      if (event) this.trouble(event, `LINE で「${contact?.name ?? "不明"}」に届けられません (${result.error})`);
+      if (event) this.trouble(event, `LINE で「${contact?.name ?? "不明"}」に届けられません (${result.error})`, d.contact_id);
     }
   }
 
@@ -251,6 +269,7 @@ export class Core extends DurableObject<Env> {
       if (!dest || !ev.source) continue;
       const lookup = await lookupHash(dest, this.config.encryptionKey);
       if (ev.type === "leave" || ev.type === "unfollow") await this.contactLost(ev, lookup);
+      if (ev.type === "join" || ev.type === "follow") this.sql.exec("UPDATE contacts SET lost_at=NULL WHERE dest_lookup=?", lookup);
       const text = ev.type === "message" && ev.message?.type === "text" ? ev.message.text ?? "" : "";
       const enroll = /^登録\s*(\d{8})$/.exec(text.trim());
       const reply = parseReply(text, this.config.replyLabels);
@@ -276,6 +295,7 @@ export class Core extends DurableObject<Env> {
 
     const e = find(); // 名前を待つ間に状態が変わりうるので読み直す
     if (!e) return null;
+    if (e.state === "closed") return "この通知は終了しています";
     const now = this.deps.now();
     return this.ctx.storage.transactionSync(() => {
       const added = this.sql.exec(
@@ -327,13 +347,14 @@ export class Core extends DurableObject<Env> {
     this.enrollFailures.delete(lookup);
     this.sql.exec(
       `INSERT INTO contacts(id, name, kind, dest_enc, dest_lookup, created_at) VALUES (?, ?, ?, ?, ?, ?)
-       ON CONFLICT(dest_lookup) DO UPDATE SET name=excluded.name, enabled=1`,
+       ON CONFLICT(dest_lookup) DO UPDATE SET name=excluded.name, dest_enc=excluded.dest_enc, enabled=1, lost_at=NULL`,
       `con_${crypto.randomUUID()}`, row.name, source.type === "group" ? "line_group" : "line_user", enc, lookup, now);
     return `「${row.name}」を登録しました`;
   }
 
   /** グループから外された、またはブロックされた。緊急時まで気づけないことを防ぐ */
   private async contactLost(ev: LineWebhookEvent, lookup: string): Promise<void> {
+    this.sql.exec("UPDATE contacts SET lost_at=? WHERE dest_lookup=?", this.deps.now(), lookup);
     const [c] = this.all<{ name: string }>("SELECT name FROM contacts WHERE dest_lookup=? AND enabled=1", lookup);
     if (c) this.insertNotice(`lost:${ev.webhookEventId}`, `LINE の連絡先「${c.name}」に通知を送れなくなりました (グループから外されたか、ブロックされました)`);
   }
@@ -363,13 +384,15 @@ export class Core extends DurableObject<Env> {
   }
 
   /** 書き出した内容に戻す。過去の通知を送り直さないように、途中だった送信と再通知は終わらせる */
-  async importBackup(b: BackupV1, opts: { replace: boolean }): Promise<{ ok: true } | { ok: false; error: "invalid" | "not_empty" }> {
+  async importBackup(b: BackupV1, opts: { replace: boolean }): Promise<{ ok: true } | { ok: false; error: "invalid" | "not_empty" | "wrong_key" }> {
     const known = (t: string) => new Set(this.all<{ name: string }>("SELECT name FROM pragma_table_info(?)", t).map((c) => c.name));
     const valid = b?.version === 1 && b.schema === this.schemaVersion && BACKUP_TABLES.every((t) => {
       const columns = known(t);
       return Array.isArray(b.tables?.[t]) && b.tables[t].every((row) => Object.keys(row).length > 0 && Object.keys(row).every((k) => columns.has(k)));
     });
     if (!valid) return { ok: false, error: "invalid" };
+    // 違う鍵で書き出した宛先は読めない。戻しても緊急通知が届かないので断る
+    for (const c of b.tables.contacts!) if ((await this.destOf(String(c.dest_enc))) === null) return { ok: false, error: "wrong_key" };
     const used = ["devices", "contacts", "events"].some((t) => this.all(`SELECT 1 AS x FROM ${t} LIMIT 1`).length > 0);
     if (used && !opts.replace) return { ok: false, error: "not_empty" };
 
@@ -400,6 +423,7 @@ export class Core extends DurableObject<Env> {
        FROM deliveries d LEFT JOIN contacts c ON c.id = d.contact_id WHERE d.event_id=? ORDER BY d.id`, id);
     return {
       now: isoJst(this.deps.now()),
+      webhook_ok: (this.all<{ status: string }>("SELECT status FROM notices WHERE attempts > 0 AND status<>'cancelled' ORDER BY id DESC LIMIT 1")[0]?.status ?? "sent") === "sent",
       line: { used: (await this.ctx.storage.get<number>("quota_used")) ?? null, warn: this.config.lineQuotaWarn },
       devices: this.all<{ id: string; name: string; call_name: string; enabled: number; last_check_at: number | null; last_check_json: string | null }>(
         "SELECT id, name, call_name, enabled, last_check_at, last_check_json FROM devices ORDER BY created_at, id").map((d) => ({
@@ -407,8 +431,8 @@ export class Core extends DurableObject<Env> {
         last_check: d.last_check_json ? (JSON.parse(d.last_check_json) as CheckInput) : null,
         routes: routes.filter((r) => r.device_id === d.id).map(({ contact_id, tier }) => ({ contact_id, tier })),
       })),
-      contacts: this.all<{ id: string; name: string; kind: string; enabled: number }>("SELECT id, name, kind, enabled FROM contacts ORDER BY created_at, id")
-        .map((c) => ({ ...c, enabled: !!c.enabled })),
+      contacts: this.all<{ id: string; name: string; kind: string; enabled: number; lost_at: number | null }>("SELECT id, name, kind, enabled, lost_at FROM contacts ORDER BY created_at, id")
+        .map(({ lost_at, ...c }) => ({ ...c, enabled: !!c.enabled, lost: lost_at !== null })),
       agents: this.all<{ id: string; name: string; enabled: number; last_seen_at: number | null }>("SELECT id, name, enabled, last_seen_at FROM agents ORDER BY created_at, id")
         .map((a) => ({ id: a.id, name: a.name, enabled: !!a.enabled, last_seen_at: iso(a.last_seen_at) })),
       events: this.all<EventRow>("SELECT * FROM events ORDER BY number DESC LIMIT ?", HISTORY_MAX)
@@ -493,14 +517,18 @@ export class Core extends DurableObject<Env> {
 
   /** 端末からの毎日の点検。LINE の鍵まで確かめるが、通数は使わない */
   async recordCheck(deviceId: string, input: CheckInput): Promise<CheckResult> {
-    const lineOk = await this.line.tokenOk();
+    const tokenOk = await this.line.tokenOk();
+    const primaries = this.all<Dest>(
+      "SELECT c.name, c.dest_enc, c.lost_at FROM routes r JOIN contacts c ON c.id=r.contact_id WHERE r.device_id=? AND r.tier='primary' AND c.enabled=1", deviceId);
+    const reachable = await Promise.all(primaries.map(async (c) => c.lost_at === null && (await this.destOf(c.dest_enc)) !== null));
+    const lineOk = tokenOk && (!reachable.length || reachable.includes(true));
     const now = this.deps.now();
     const d = this.sql.exec<DeviceRow>("SELECT * FROM devices WHERE id=?", deviceId).one();
     this.sql.exec("UPDATE devices SET last_check_at=?, last_check_json=? WHERE id=?", now, JSON.stringify(input), deviceId);
     const [missed] = this.all<{ dedup_key: string }>(
       "SELECT dedup_key FROM notices WHERE dedup_key LIKE ? AND created_at > ? ORDER BY id DESC LIMIT 1", `check-missing:${deviceId}:%`, d.last_check_at ?? 0);
     if (missed) this.insertNotice(`${missed.dedup_key}:back`, `「${d.name}」の点検が復旧しました`);
-    if (!lineOk) this.insertNotice(`line-token:${jstDay(now)}`, "LINE に接続できないか、アクセストークンが無効です。このままでは緊急通知が届かないおそれがあります");
+    if (!tokenOk) this.insertNotice(`line-token:${jstDay(now)}`, "LINE に接続できないか、アクセストークンが無効です。このままでは緊急通知が届かないおそれがあります");
     await this.reschedule();
     return { ok: true, line_ok: lineOk, server_time: isoJst(now) };
   }
@@ -519,6 +547,13 @@ export class Core extends DurableObject<Env> {
       "SELECT id, name, last_seen_at FROM agents WHERE enabled=1 AND last_seen_at < ?", now - agentSilentMinutes * MINUTE)) {
       this.insertNotice(`agent-silent:${a.id}:${a.last_seen_at}`, `「${a.name}」との接続が途絶えています。LINE の通知は動いていますが、読み上げは鳴りません`);
     }
+    for (const c of this.all<Dest & { id: string }>("SELECT id, name, dest_enc, lost_at FROM contacts WHERE enabled=1")) {
+      if ((await this.destOf(c.dest_enc)) === null) {
+        this.insertNotice(`contact-key:${c.id}:${jstDay(now)}`, `「${c.name}」の宛先を読み取れないため、緊急通知が届きません。暗号鍵を元に戻すか、連絡先を登録し直してください`);
+      }
+    }
+    const wrong = configProblems(this.env);
+    if (wrong.length) this.insertNotice(`config:${jstDay(now)}`, `設定に誤りがあるため、既定値で動いています: ${wrong.join(", ")}`);
     this.purge(now - retentionDays * 24 * HOUR);
     await this.checkQuota(now);
     await this.reschedule();
@@ -552,9 +587,9 @@ export class Core extends DurableObject<Env> {
 
   // ---- 管理者への通知 ----
 
-  /** 緊急の内容そのものを管理者へ流す。1 件の通知につき 1 回だけ */
-  private trouble(e: EventRow, reason: string): void {
-    this.insertNotice(`event:${e.id}:trouble`,
+  /** 緊急の内容そのものを管理者へ流す。通知と連絡先の組ごとに 1 回だけ */
+  private trouble(e: EventRow, reason: string, contactId = ""): void {
+    this.insertNotice(`event:${e.id}:trouble:${contactId}`,
       `${e.drill ? "【訓練】" : "【緊急】"}${e.call_name}がボタンを押しました ${dateTimeText(e.pressed_at)} #${e.number}\n${reason}`);
   }
 
@@ -570,22 +605,30 @@ export class Core extends DurableObject<Env> {
     await this.reschedule();
   }
 
+  private async postAdmin(text: string): Promise<boolean> {
+    try {
+      const res = await this.deps.fetch(this.config.adminWebhookUrl, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }), signal: AbortSignal.timeout(10 * SECOND),
+      });
+      await res.body?.cancel();
+      return res.ok;
+    } catch { return false; }
+  }
+
+  /** 管理者への通知先が正しいかを確かめる */
+  async testNotice(): Promise<boolean> {
+    return this.postAdmin("見守りボタンからの試し送りです。この知らせが見えていれば、管理者への通知は届いています");
+  }
+
   private async sendNotices(now: number): Promise<void> {
     const due = this.all<NoticeRow>(
       `UPDATE notices SET attempts = attempts + 1, next_attempt_at = ?
        WHERE id IN (SELECT id FROM notices WHERE status='pending' AND next_attempt_at <= ? ORDER BY id LIMIT ?)
-       RETURNING id, text, attempts`, now + LEASE, now, NOTICE_BATCH);
+       RETURNING id, dedup_key, text, attempts, created_at`, now + LEASE, now, NOTICE_BATCH);
     await Promise.all(due.map(async (n) => {
-      let ok = false;
-      try {
-        const res = await this.deps.fetch(this.config.adminWebhookUrl, {
-          method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: n.text }),
-          signal: AbortSignal.timeout(10 * SECOND),
-        });
-        ok = res.ok;
-        await res.body?.cancel();
-      } catch { /* 下で再試行を予約する */ }
-      const status = ok ? "sent" : n.attempts >= NOTICE_ATTEMPTS_MAX ? "failed" : "pending";
+      const ok = await this.postAdmin(n.text);
+      const expired = n.dedup_key.startsWith("event:") ? this.deps.now() - n.created_at > EMERGENCY_NOTICE_LIFETIME : n.attempts >= NOTICE_ATTEMPTS_MAX;
+      const status = ok ? "sent" : expired ? "failed" : "pending";
       if (status === "failed") console.error("管理者への通知を諦めました", n.id);
       this.sql.exec("UPDATE notices SET status=?, next_attempt_at=? WHERE id=?", status, this.deps.now() + retryDelayMs(n.attempts), n.id);
     }));
@@ -593,29 +636,41 @@ export class Core extends DurableObject<Env> {
 
   // ---- アラーム ----
 
+  /** 1 件の失敗でほかの処理を止めずに、すべて行う。失敗がなければ true */
+  private async runAll(work: (() => Promise<void>)[]): Promise<boolean> {
+    const results = await Promise.allSettled(work.map((w) => w()));
+    const errors = results.flatMap((r) => (r.status === "rejected" ? [r.reason instanceof Error ? r.reason.name : "不明"] : []));
+    if (errors.length) console.error("一部の処理に失敗しました", errors.join(", ")); // 例外の文には宛先が入りうるため、種類だけを残す
+    return !errors.length;
+  }
+
+  /** 受け付けた直後に送る。アラームは同時に 1 つしか動かず、前の送信の応答待ちに巻き込まれるため */
+  private async flush(): Promise<void> {
+    const ok = await this.runAll(this.claimDue(this.deps.now()).map((d) => () => this.deliver(d)));
+    await this.reschedule(ok ? 0 : FAILURE_PAUSE);
+  }
+
   override async alarm(): Promise<void> {
+    const now = this.deps.now();
+    let ok = false;
     try {
-      const now = this.deps.now();
-      this.runSteps(now);
-      await Promise.all(this.claimDue(now).map((d) => this.deliver(d)));
-      await this.sendNotices(now);
-      await this.reschedule();
+      const stepsOk = await this.runAll(this.runSteps(now));
+      ok = (await this.runAll([...this.claimDue(now).map((d) => () => this.deliver(d)), () => this.sendNotices(now)])) && stepsOk;
     } catch (e) {
-      // 例外の文には宛先が入りうるため、種類だけを残す
       console.error("アラームの処理に失敗しました", e instanceof Error ? e.name : "不明");
-      await this.ctx.storage.setAlarm(this.deps.now() + LEASE);
     }
+    await this.reschedule(ok ? 0 : FAILURE_PAUSE);
   }
 
   /** 送信待ち、再通知、管理者への通知のうち、最も早い時刻にアラームを合わせる */
-  private async reschedule(): Promise<void> {
+  private async reschedule(pause = 0): Promise<void> {
     const { at } = this.sql.exec<{ at: number | null }>(
       `SELECT MIN(at) AS at FROM (
          SELECT MIN(next_attempt_at) AS at FROM deliveries WHERE status='pending'
          UNION ALL SELECT MIN(next_attempt_at) FROM notices WHERE status='pending'
          UNION ALL SELECT MIN(next_step_at) FROM events WHERE next_step_at IS NOT NULL)`).one();
     if (at === null) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(Math.max(at, this.deps.now()));
+    else await this.ctx.storage.setAlarm(Math.max(at, this.deps.now() + pause));
   }
 }
 

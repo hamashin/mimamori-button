@@ -8,41 +8,68 @@ export interface Config {
   accessTeamDomain: string; accessAud: string;
 }
 
-const REQUIRED = ["LINE_CHANNEL_ACCESS_TOKEN", "LINE_CHANNEL_SECRET", "ENCRYPTION_KEY", "ADMIN_WEBHOOK_URL",
-  "RENOTIFY_SCHEDULE", "REPLY_LABELS"] as const;
+const REQUIRED = ["LINE_CHANNEL_ACCESS_TOKEN", "LINE_CHANNEL_SECRET", "ENCRYPTION_KEY", "ADMIN_WEBHOOK_URL"] as const;
+/** 不正な値の代わりに使う。.env.sample と同じ値にする */
+const DEFAULTS = {
+  RENOTIFY_SCHEDULE: "3:primary,6:primary,9:primary,10:all,20:all,30:all", REPLY_LABELS: "確認しました,電話します,向かいます",
+  LINE_QUOTA_WARN: 150, REQUEST_WARN: 50_000, CHECK_DEADLINE_HOUR: 11, AGENT_SILENT_MINUTES: 15, RETENTION_DAYS: 365,
+} as const;
 const LABEL_MAX = 20; // LINE のボタンの文字数の上限
 const LABEL_COUNT_MAX = 4; // LINE のボタンの数の上限
 
-/** 設定を検査して変換する。問題があれば項目名だけを並べて例外にする (値は秘密を含むため出さない) */
-export function loadConfig(env: Settings): Config {
-  const bad = new Set<string>(REQUIRED.filter((k) => !env[k]?.trim()));
-
-  const renotify = (env.RENOTIFY_SCHEDULE ?? "").split(",").map((part) => {
+function parseRenotify(value: string): Config["renotify"] | null {
+  const steps: Config["renotify"] = [];
+  for (const part of value.split(",")) {
     const m = /^(\d+):(primary|all)$/.exec(part.trim());
-    return m ? { minute: Number(m[1]), scope: m[2] as Scope } : null;
-  });
-  const ascending = renotify.every((s, i) => s && s.minute > (renotify[i - 1]?.minute ?? 0));
-  if (!ascending) bad.add("RENOTIFY_SCHEDULE");
+    if (!m || Number(m[1]) <= (steps.at(-1)?.minute ?? 0)) return null;
+    steps.push({ minute: Number(m[1]), scope: m[2] as Scope });
+  }
+  return steps;
+}
 
-  const replyLabels = (env.REPLY_LABELS ?? "").split(",").map((s) => s.trim());
-  if (replyLabels.length > LABEL_COUNT_MAX || replyLabels.some((l) => !l || [...l].length > LABEL_MAX)) bad.add("REPLY_LABELS");
+function parseLabels(value: string): string[] | null {
+  const labels = value.split(",").map((s) => s.trim());
+  return labels.length > LABEL_COUNT_MAX || labels.some((l) => !l || [...l].length > LABEL_MAX) ? null : labels;
+}
 
-  try { if (atob(env.ENCRYPTION_KEY ?? "").length !== 32) bad.add("ENCRYPTION_KEY"); } catch { bad.add("ENCRYPTION_KEY"); }
+/** missing は送信に欠かせない項目。defaulted は不正なので既定値に替えた項目 */
+function parse(env: Settings): { config: Config; missing: string[]; defaulted: string[] } {
+  const missing = new Set<string>(REQUIRED.filter((k) => !env[k]?.trim()));
+  try { if (atob(env.ENCRYPTION_KEY ?? "").length !== 32) missing.add("ENCRYPTION_KEY"); } catch { missing.add("ENCRYPTION_KEY"); }
 
-  const int = (key: keyof Settings, min: number, max: number): number => {
+  const defaulted: string[] = [];
+  const text = <T>(key: "RENOTIFY_SCHEDULE" | "REPLY_LABELS", read: (v: string) => T | null): T => {
+    const value = read(env[key] ?? "");
+    if (value === null) defaulted.push(key);
+    return value ?? read(DEFAULTS[key])!;
+  };
+  const int = (key: "LINE_QUOTA_WARN" | "REQUEST_WARN" | "CHECK_DEADLINE_HOUR" | "AGENT_SILENT_MINUTES" | "RETENTION_DAYS", min: number, max: number): number => {
     const n = Number(env[key]);
-    if (!env[key]?.trim() || !Number.isInteger(n) || n < min || n > max) bad.add(key);
-    return n;
+    if (env[key]?.trim() && Number.isInteger(n) && n >= min && n <= max) return n;
+    defaulted.push(key);
+    return DEFAULTS[key];
   };
   const config: Config = {
     lineToken: env.LINE_CHANNEL_ACCESS_TOKEN, lineSecret: env.LINE_CHANNEL_SECRET,
     encryptionKey: env.ENCRYPTION_KEY, adminWebhookUrl: env.ADMIN_WEBHOOK_URL,
-    renotify: renotify.filter((s) => s !== null), replyLabels,
+    renotify: text("RENOTIFY_SCHEDULE", parseRenotify), replyLabels: text("REPLY_LABELS", parseLabels),
     lineQuotaWarn: int("LINE_QUOTA_WARN", 1, 1_000_000), requestWarn: int("REQUEST_WARN", 1, 1_000_000_000),
     checkDeadlineHour: int("CHECK_DEADLINE_HOUR", 0, 23), agentSilentMinutes: int("AGENT_SILENT_MINUTES", 1, 1440),
     retentionDays: int("RETENTION_DAYS", 1, 36_500),
     accessTeamDomain: env.ACCESS_TEAM_DOMAIN ?? "", accessAud: env.ACCESS_AUD ?? "",
   };
-  if (bad.size) throw new Error(`設定が不足しているか不正です: ${[...bad].join(", ")}`);
+  return { config, missing: [...missing], defaulted };
+}
+
+/** 直すべき項目の名前。値は秘密を含むため出さない */
+export function configProblems(env: Settings): string[] {
+  const { missing, defaulted } = parse(env);
+  return [...missing, ...defaulted];
+}
+
+/** 送信に欠かせない項目がなければ例外にする。それ以外の誤りでは、緊急通知を止めないために既定値で動く */
+export function loadConfig(env: Settings): Config {
+  const { config, missing } = parse(env);
+  if (missing.length) throw new Error(`設定が不足しているか不正です: ${missing.join(", ")}`);
   return config;
 }
