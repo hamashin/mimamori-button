@@ -1,7 +1,7 @@
 import { createScheduledController, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
-import { call, eventInput, MINUTE, runUntil, seedHome, setupCore, sqlOf, testEnv, type Ctx } from "./helpers";
+import { call, eventInput, MINUTE, runUntil, seedDevice, seedHome, setupCore, sqlOf, testEnv, type Ctx } from "./helpers";
 import { issueCredential } from "../src/crypto";
 
 let ctx: Ctx;
@@ -59,10 +59,19 @@ describe("毎日の点検", () => {
     const d = await seedHome(ctx, ["G1"]);
     const res = await call("/v1/checks", { auth: d.auth, body: check });
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true, line_ok: true, server_time: "2036-12-26T21:14:00+09:00" });
+    expect(await res.json()).toEqual({ ok: true, line_ok: true, server_time: "2036-12-26T21:14:00+09:00", press_sound: false });
     expect(ctx.http.pushes).toHaveLength(0);
     expect((await call("/v1/checks", { body: check })).status).toBe(401);
     expect((await call("/v1/checks", { auth: d.auth, body: { ...check, rssi: "x" } })).status).toBe(400);
+  });
+
+  it("押したときの音は最初は鳴らさず、変えた端末だけに点検で伝える", async () => {
+    const [a, b] = [await seedHome(ctx, ["G1"]), await seedDevice(ctx)];
+    expect(await ctx.stub.adminPatch("devices", a.id, { press_sound: true })).toBe("ok");
+    expect(await ctx.stub.recordCheck(a.id, check)).toMatchObject({ press_sound: true });
+    expect(await ctx.stub.recordCheck(b.id, check)).toMatchObject({ press_sound: false });
+    const sounds = new Map((await ctx.stub.adminState()).devices.map((d) => [d.id, d.press_sound]));
+    expect([sounds.get(a.id), sounds.get(b.id)]).toEqual([true, false]);
   });
 
   it("LINE の鍵が無効なら line_ok は false で、管理者へ 1 日 1 回知らせる", async () => {

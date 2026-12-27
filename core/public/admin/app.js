@@ -69,9 +69,11 @@ function editDialog(kind, item) {
   const name = field("名前", item.name);
   const call = kind === "devices" ? field("通知に出す呼び名", item.call_name) : null;
   const enabled = check("使う", item.enabled);
+  const sound = kind === "devices" ? check("ボタンを押したときと、返答が来たときに音を鳴らす", item.press_sound) : null;
+  const note = sound && h("p", { className: "sub" }, "強盗などのときに気づかれないように、最初は鳴らさない設定です。変えた内容は、次の毎日の点検か、M5 の電源を入れ直したときに反映されます。通信できないときの昼間の警報は、この設定に関わらず鳴ります。");
   openDialog({
-    title: `「${item.name}」の変更`, body: [name.el, call?.el, enabled.el].filter(Boolean), ok: "保存",
-    onOk: () => api(`/${kind}/${item.id}`, "PATCH", { name: name.input.value, ...(call && { call_name: call.input.value }), enabled: enabled.input.checked }).then(() => null),
+    title: `「${item.name}」の変更`, body: [name.el, call?.el, sound?.el, note, enabled.el].filter(Boolean), ok: "保存",
+    onOk: () => api(`/${kind}/${item.id}`, "PATCH", { name: name.input.value, ...(call && { call_name: call.input.value, press_sound: sound.input.checked }), enabled: enabled.input.checked }).then(() => null),
   });
 }
 
@@ -246,7 +248,8 @@ function render(s) {
     h("div", {}, h("p", {}, h("strong", {}, d.name), ` (${d.call_name})`),
       h("p", { className: "sub" }, `主な連絡先: ${tier(d, "primary")} / 予備: ${tier(d, "backup")}`),
       d.phones.length > 0 && h("p", { className: "sub" }, `電話の順番: ${d.phones.map((id) => phoneNames.get(id)).join(" → ")}`),
-      h("p", { className: "sub" }, `最後の点検: ${when(d.last_check_at)}${d.last_check ? `、電波 ${d.last_check.rssi} dBm、版 ${d.last_check.firmware}` : ""}`)),
+      h("p", { className: "sub" }, `最後の点検: ${when(d.last_check_at)}${d.last_check ? `、電波 ${d.last_check.rssi} dBm、版 ${d.last_check.firmware}` : ""}`),
+      h("p", { className: "sub" }, `押したときの音: ${d.press_sound ? "鳴らす" : "鳴らさない"}`)),
     h("div", { className: "actions" }, button("通知先", () => routesDialog(d, s.contacts)), button("電話", () => phoneRoutesDialog(d, s.phones)), d.enabled && button("訓練", () => drillDialog(d), "quiet red"), button("変更", () => editDialog("devices", d)))))
     : [empty("端末はまだありません。先に連絡先を追加してから、端末を追加してください。")]));
 

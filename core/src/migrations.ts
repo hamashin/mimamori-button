@@ -37,6 +37,8 @@ CREATE TABLE calls(n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
 CREATE INDEX calls_event ON calls(event_id);
 CREATE INDEX calls_open ON calls(ended_at);
 CREATE INDEX calls_phone ON calls(phone_id, ended_at);
+`, `
+ALTER TABLE devices ADD COLUMN press_sound INTEGER NOT NULL DEFAULT 0;
 `];
 
 /** 未適用の版だけを順に適用し、適用後の版番号を返す。版ごとに取り消し可能なまとまりとして実行する */

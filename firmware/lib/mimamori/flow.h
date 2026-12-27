@@ -61,7 +61,9 @@ class Flow {
   int countdown(int64_t now) const;
   const std::string& replyText() const { return replyText_; }
   int64_t pressedEpochMs() const { return event_ ? event_->pressedEpochMs : 0; }
-  Sound takeSound() { return std::exchange(sound_, Sound::None); }
+  /** 押した人のそばに危険な相手がいても気づかれないように、通知に関わる音をすべて止める */
+  void setSilent(bool silent) { silent_ = silent; }
+  Sound takeSound() { const Sound s = std::exchange(sound_, Sound::None); return silent_ ? Sound::None : s; }
   Notice takeNotice() { return std::exchange(notice_, Notice::None); }
 
  private:
@@ -86,6 +88,7 @@ class Flow {
   bool accepted_ = false, inFlight_ = false, nudge_ = false;
   std::string replyText_;
   Sound sound_ = Sound::None;
+  bool silent_ = false;
   Notice notice_ = Notice::None;
 };
 

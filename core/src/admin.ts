@@ -42,6 +42,7 @@ function parsePatch(b: any, allowed: readonly string[]): AdminPatch | null {
   const patch: AdminPatch = {};
   for (const k of ["name", "call_name"] as const) if (k in b) { const v = name(b[k]); if (!v) return null; patch[k] = v; }
   if ("enabled" in b) { if (typeof b.enabled !== "boolean") return null; patch.enabled = b.enabled; }
+  if ("press_sound" in b) { if (typeof b.press_sound !== "boolean") return null; patch.press_sound = b.press_sound; }
   if ("monthly" in b) { if (typeof b.monthly !== "boolean") return null; patch.monthly = b.monthly; }
   if ("sim_due" in b) { if (b.sim_due !== null && !isDate(b.sim_due)) return null; patch.sim_due = b.sim_due; }
   return patch;
@@ -74,7 +75,7 @@ admin.put("/api/devices/:id/phones", async (c) => {
   const b = await body(c);
   return Array.isArray(b) && b.every((id) => typeof id === "string") ? respond(c, await coreStub(c.env).setPhoneRoutes(c.req.param("id"), b)) : invalid(c);
 });
-for (const [table, allowed] of [["devices", ["name", "call_name", "enabled"]], ["agents", ["name", "enabled"]], ["contacts", ["name", "enabled"]],
+for (const [table, allowed] of [["devices", ["name", "call_name", "enabled", "press_sound"]], ["agents", ["name", "enabled"]], ["contacts", ["name", "enabled"]],
   ["callers", ["name", "enabled", "sim_due"]], ["phones", ["name", "enabled", "monthly"]]] as const) {
   admin.patch(`/api/${table}/:id`, async (c) => {
     const patch = parsePatch(await body(c), allowed);

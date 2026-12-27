@@ -16,6 +16,10 @@ class Settings : public mimamori::Store {
   void clear() override;
   std::optional<mimamori::Event> pending() const;
 
+  /** 押したときに音を鳴らすか。管理画面で決め、点検のときに受け取る。受け取るまでは鳴らさない */
+  bool pressSound() const;
+  void setPressSound(bool value);
+
   bool restarted() const;
   void setRestarted(bool value);
 };
