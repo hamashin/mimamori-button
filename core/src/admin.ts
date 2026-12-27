@@ -33,6 +33,8 @@ const invalid = (c: Context) => c.json({ error: "invalid" }, 400);
 const STATUS = { ok: 200, not_found: 404, invalid: 400, no_primary: 400 } as const;
 const respond = (c: Context, r: AdminResult) => c.json(r === "ok" ? { ok: true } : { error: r }, STATUS[r]);
 
+const isDate = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d\d-\d\d$/.test(v) && !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().startsWith(v);
+
 /** 変更できる項目だけを受け付ける。知らない項目があれば拒否する */
 function parsePatch(b: any, allowed: readonly string[]): AdminPatch | null {
   const keys = Object.keys(b);
@@ -40,6 +42,8 @@ function parsePatch(b: any, allowed: readonly string[]): AdminPatch | null {
   const patch: AdminPatch = {};
   for (const k of ["name", "call_name"] as const) if (k in b) { const v = name(b[k]); if (!v) return null; patch[k] = v; }
   if ("enabled" in b) { if (typeof b.enabled !== "boolean") return null; patch.enabled = b.enabled; }
+  if ("monthly" in b) { if (typeof b.monthly !== "boolean") return null; patch.monthly = b.monthly; }
+  if ("sim_due" in b) { if (b.sim_due !== null && !isDate(b.sim_due)) return null; patch.sim_due = b.sim_due; }
   return patch;
 }
 
@@ -54,7 +58,24 @@ admin.post("/api/agents", async (c) => {
   const n = name((await body(c)).name);
   return n ? c.json(await coreStub(c.env).createAgent(n), 201) : invalid(c);
 });
-for (const [table, allowed] of [["devices", ["name", "call_name", "enabled"]], ["agents", ["name", "enabled"]], ["contacts", ["name", "enabled"]]] as const) {
+admin.post("/api/callers", async (c) => {
+  const n = name((await body(c)).name);
+  return n ? c.json(await coreStub(c.env).createCaller(n), 201) : invalid(c);
+});
+admin.post("/api/phones", async (c) => {
+  const b = await body(c);
+  const n = name(b.name);
+  if (!n || typeof b.number !== "string" || b.number.length > NAME_MAX) return invalid(c);
+  const r = await coreStub(c.env).createPhone(n, b.number);
+  return "id" in r ? c.json(r, 201) : c.json(r, r.error === "duplicate" ? 409 : 400);
+});
+admin.post("/api/phones/:id/test", async (c) => respond(c, await coreStub(c.env).testCall(c.req.param("id"))));
+admin.put("/api/devices/:id/phones", async (c) => {
+  const b = await body(c);
+  return Array.isArray(b) && b.every((id) => typeof id === "string") ? respond(c, await coreStub(c.env).setPhoneRoutes(c.req.param("id"), b)) : invalid(c);
+});
+for (const [table, allowed] of [["devices", ["name", "call_name", "enabled"]], ["agents", ["name", "enabled"]], ["contacts", ["name", "enabled"]],
+  ["callers", ["name", "enabled", "sim_due"]], ["phones", ["name", "enabled", "monthly"]]] as const) {
   admin.patch(`/api/${table}/:id`, async (c) => {
     const patch = parsePatch(await body(c), allowed);
     return patch ? respond(c, await coreStub(c.env).adminPatch(table, c.req.param("id"), patch)) : invalid(c);

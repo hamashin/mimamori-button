@@ -32,4 +32,18 @@ curl -X POST localhost:8787/demo/reply -d '{"label":"向かいます","number":1
 | 訓練モード | `node simulator/m5.mjs press --drill` |
 | 毎日の点検 | `node simulator/m5.mjs check` |
 
+## 仮想の発信スマホ
+
+電話をかけるスマホの代わりに、かける相手と結果を画面に出します。本当の電話はかけません。
+準備で使う鍵は、上の `/demo/setup` が返す `caller` です。もう一度実行すると端末が増えるので、両方の鍵を 1 回で控えます。
+
+```bash
+curl -s -X POST localhost:8787/demo/setup > /tmp/demo.json   # M5 と発信スマホの鍵
+export MIMAMORI_URL=http://localhost:8787
+export MIMAMORI_BEARER=$(node -pe 'JSON.parse(require("fs").readFileSync("/tmp/demo.json")).caller')
+node simulator/caller.mjs no-answer   # 誰も出ない。answer = 相手が出る、fail = 発信に失敗する
+```
+
+デモでは、ボタンを押してから 1 分で電話をかけ始めます (本番の既定は 3 分)。
+
 未送信の通知は `~/.local/state/mimamori-simulator/pending.json` に残り、次の起動時に送ります。

@@ -45,7 +45,8 @@ flowchart LR
 | 仮想 M5 (`simulator/`) | 動作します |
 | M5StickS3 のプログラム (`firmware/`) | ビルドとパソコンでの試験まで。実機は未確認 |
 | 自宅サーバーとの連携 (`agent/`、任意): 読み上げ、監視、バックアップ | 動作します |
-| 電話・SMS | 調査中です |
+| 電話での呼び出し ([手順](docs/setup-phone.md)) | コアと管理画面は動作します。発信スマホのアプリは準備中です |
+| SMS | 調査中です |
 
 ## 試す
 
@@ -74,7 +75,7 @@ M5StickS3 への書き込みは [docs/setup-firmware.md](docs/setup-firmware.md)
 
 ```bash
 cd core && npm ci && npm run typecheck && npm test   # コアの試験
-node --test simulator/                               # 仮想 M5 の試験
+node --test simulator/                               # 仮想 M5 と仮想の発信スマホの試験
 (cd agent && python3 -m unittest)                     # 連携プログラムの試験
 firmware/test/run.sh                                 # M5 のボタン操作と点検の試験
 bash tests/install_test.sh                           # install.sh の試験

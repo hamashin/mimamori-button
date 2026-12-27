@@ -14,8 +14,8 @@ async function saltedHash(token: string, salt: string): Promise<Uint8Array<Array
   return new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(`${salt}:${token}`)));
 }
 
-/** 端末またはホームラボの鍵を作る。bearer は発行時に 1 回だけ見せ、保存するのは salt と hash だけ */
-export async function issueCredential(prefix: "dev" | "agt"): Promise<{ id: string; bearer: string; salt: string; hash: string }> {
+/** 端末、ホームラボ、発信スマホの鍵を作る。bearer は発行時に 1 回だけ見せ、保存するのは salt と hash だけ */
+export async function issueCredential(prefix: "dev" | "agt" | "cal"): Promise<{ id: string; bearer: string; salt: string; hash: string }> {
   const id = `${prefix}_${toB64Url(random(ID_BYTES))}`;
   const token = toB64Url(random(TOKEN_BYTES));
   const salt = toB64Url(random(SALT_BYTES));
@@ -28,7 +28,7 @@ export async function verifyToken(token: string, salt: string, hash: string): Pr
 }
 
 export function parseBearer(header: string | null): { id: string; token: string } | null {
-  const m = /^Bearer ((?:dev|agt)_[\w-]+)\.([\w-]+)$/.exec(header ?? "");
+  const m = /^Bearer ((?:dev|agt|cal)_[\w-]+)\.([\w-]+)$/.exec(header ?? "");
   return m ? { id: m[1]!, token: m[2]! } : null;
 }
 

@@ -5,6 +5,8 @@ export interface Config {
   renotify: { minute: number; scope: Scope }[];
   replyLabels: string[]; lineQuotaWarn: number; requestWarn: number;
   checkDeadlineHour: number; agentSilentMinutes: number; retentionDays: number;
+  callStartMinutes: number; callRingSeconds: number; callAnswerWaitSeconds: number; callRoundPauseSeconds: number; callRounds: number;
+  callPollSeconds: number; callWatchSeconds: number; callerSilentMinutes: number; callerBatteryWarn: number; simRemindDays: number;
   accessTeamDomain: string; accessAud: string;
 }
 
@@ -13,6 +15,8 @@ const REQUIRED = ["LINE_CHANNEL_ACCESS_TOKEN", "LINE_CHANNEL_SECRET", "ENCRYPTIO
 const DEFAULTS = {
   RENOTIFY_SCHEDULE: "3:primary,6:primary,9:primary,10:all,20:all,30:all", REPLY_LABELS: "確認しました,電話します,向かいます",
   LINE_QUOTA_WARN: 150, REQUEST_WARN: 50_000, CHECK_DEADLINE_HOUR: 11, AGENT_SILENT_MINUTES: 15, RETENTION_DAYS: 365,
+  CALL_START_MINUTES: 3, CALL_RING_SECONDS: 30, CALL_ANSWER_WAIT_SECONDS: 60, CALL_ROUND_PAUSE_SECONDS: 120, CALL_ROUNDS: 3,
+  CALL_POLL_SECONDS: 10, CALL_WATCH_SECONDS: 3, CALLER_SILENT_MINUTES: 15, CALLER_BATTERY_WARN: 30, SIM_REMIND_DAYS: 14,
 } as const;
 const LABEL_MAX = 20; // LINE のボタンの文字数の上限
 const LABEL_COUNT_MAX = 4; // LINE のボタンの数の上限
@@ -43,7 +47,7 @@ function parse(env: Settings): { config: Config; missing: string[]; defaulted: s
     if (value === null) defaulted.push(key);
     return value ?? read(DEFAULTS[key])!;
   };
-  const int = (key: "LINE_QUOTA_WARN" | "REQUEST_WARN" | "CHECK_DEADLINE_HOUR" | "AGENT_SILENT_MINUTES" | "RETENTION_DAYS", min: number, max: number): number => {
+  const int = (key: Exclude<keyof typeof DEFAULTS, "RENOTIFY_SCHEDULE" | "REPLY_LABELS">, min: number, max: number): number => {
     const n = Number(env[key]);
     if (env[key]?.trim() && Number.isInteger(n) && n >= min && n <= max) return n;
     defaulted.push(key);
@@ -56,6 +60,16 @@ function parse(env: Settings): { config: Config; missing: string[]; defaulted: s
     lineQuotaWarn: int("LINE_QUOTA_WARN", 1, 1_000_000), requestWarn: int("REQUEST_WARN", 1, 1_000_000_000),
     checkDeadlineHour: int("CHECK_DEADLINE_HOUR", 0, 23), agentSilentMinutes: int("AGENT_SILENT_MINUTES", 1, 1440),
     retentionDays: int("RETENTION_DAYS", 1, 36_500),
+    callStartMinutes: int("CALL_START_MINUTES", 1, 60),
+    callRingSeconds: int("CALL_RING_SECONDS", 10, 120),
+    callAnswerWaitSeconds: int("CALL_ANSWER_WAIT_SECONDS", 10, 600),
+    callRoundPauseSeconds: int("CALL_ROUND_PAUSE_SECONDS", 30, 3600),
+    callRounds: int("CALL_ROUNDS", 1, 20),
+    callPollSeconds: int("CALL_POLL_SECONDS", 5, 300),
+    callWatchSeconds: int("CALL_WATCH_SECONDS", 1, 30),
+    callerSilentMinutes: int("CALLER_SILENT_MINUTES", 6, 1440),
+    callerBatteryWarn: int("CALLER_BATTERY_WARN", 1, 99),
+    simRemindDays: int("SIM_REMIND_DAYS", 4, 90),
     accessTeamDomain: env.ACCESS_TEAM_DOMAIN ?? "", accessAud: env.ACCESS_AUD ?? "",
   };
   return { config, missing: [...missing], defaulted };
