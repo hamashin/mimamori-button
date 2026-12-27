@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><title>見守りボタン 使い方ガイド</title>
+<style>
+@page{size:297mm 210mm;margin:0}
+:root{--ink:#1f2a27;--sub:#52605b;--green:#175a4a;--pale:#e8f0ec;--red:#c8321f;--line:#b9c7c1;
+ --s-note:12pt;--s-body:16pt;--s-lead:20pt;--s-title:30pt;--s-big:46pt}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"BIZ UDPGothic","BIZ UDPゴシック",sans-serif;color:var(--ink);font-size:var(--s-body);line-height:1.5;
+ text-autospace:no-autospace;word-break:auto-phrase;line-break:strict;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.p{width:297mm;height:210mm;padding:15mm 18mm 16mm;position:relative;overflow:hidden;break-after:page;display:flex;flex-direction:column}
+.p:last-child{break-after:auto}
+h1{font-size:var(--s-title);line-height:1.25;margin-bottom:8mm}
+.who{font-size:var(--s-note);color:var(--green);font-weight:700;margin-bottom:1.5mm}
+.foot{position:absolute;left:18mm;right:18mm;bottom:7mm;font-size:var(--s-note);color:var(--sub);display:flex;justify-content:space-between}
+.body{flex:1;min-height:0}
+.lead{font-size:var(--s-lead);line-height:1.5}
+.note{font-size:var(--s-note);color:var(--sub)}
+b.r{color:var(--red)}
+.cols{display:grid;gap:12mm}
+.dark{background:var(--green);color:#fff}
+.dark .foot,.dark .note,.dark .who{color:#fff}
+svg{display:block}
+svg text{font-family:"BIZ UDPGothic","BIZ UDPゴシック",sans-serif;font-weight:700}
+ol.steps{list-style:none;display:flex;flex-direction:column;gap:7mm}
+ol.steps li{display:grid;grid-template-columns:13mm 1fr;gap:4mm}
+.n{font-size:var(--s-title);line-height:1;font-weight:700;color:var(--green)}
+.st{font-size:var(--s-lead);font-weight:700;line-height:1.35}
+table{border-collapse:collapse;width:100%}
+th,td{text-align:left;vertical-align:top;padding:4mm 4mm;border-bottom:.3mm solid var(--line)}
+th{font-weight:700}
+thead th{font-size:var(--s-note);color:var(--sub);padding:0 4mm 2mm}
+.box{background:var(--pale);padding:6mm 7mm}
+.scr{display:grid;grid-template-columns:repeat(3,1fr);gap:7mm 10mm}
+.scr p{margin-top:2mm}
+.line{background:#cfdde6;padding:6mm;width:92mm}
+.msg{background:#fff;border-radius:3mm;overflow:hidden}
+.msg .t{padding:4mm 5mm;line-height:1.5}
+.msg .b{border-top:.3mm solid #d5dadd;text-align:center;padding:3mm;color:#2f5fa8;font-weight:700}
+dl{display:grid;gap:5.5mm}
+dt{font-weight:700;font-size:var(--s-lead);line-height:1.4}
+ul{padding-left:6mm;display:grid;gap:3.5mm}
+.fill{border-bottom:.4mm solid var(--ink);height:18mm;display:flex;align-items:flex-end;padding-bottom:1.5mm;color:var(--sub);font-size:var(--s-note)}
+</style></head><body>
+
+<section class="p dark" style="justify-content:center">
+ <div style="display:grid;grid-template-columns:1fr 105mm;align-items:center;gap:10mm">
+  <div><div style="font-size:var(--s-big);font-weight:700;line-height:1.2">見守りボタン</div>
+  <div style="font-size:var(--s-title);line-height:1.4;margin-top:3mm">使い方ガイド</div>
+  <p class="lead" style="margin-top:14mm">ボタンを1回押すと、<br>家族のLINEに知らせが届きます。</p></div>
+  <img src="../../core/public/icon.png" style="width:105mm" alt="">
+ </div>
+ <div class="foot"><span>ボタンを使う方は2〜7ページ、知らせを受け取るご家族は8〜13ページ</span></div>
+</section>
+
+<section class="p"><h1>押すと家族に届き、返事が画面に出ます</h1>
+ <div class="body">
+ <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8mm">
+  <div><div data-dev="count"></div><div class="st" style="margin-top:5mm">1. 押す</div><p>大きいボタンを1回押します。5秒たつと送られます。</p></div>
+  <div><svg viewBox="-22 0 285 135"><rect x="75" y="2" width="90" height="131" rx="12" fill="#1f2a27"/><rect x="81" y="12" width="78" height="111" rx="3" fill="#cfdde6"/><rect x="86" y="22" width="68" height="66" rx="5" fill="#fff"/><text x="120" y="39" font-size="11" text-anchor="middle" fill="#c8321f">【緊急】</text><g fill="#2f5fa8" font-size="7.5" text-anchor="middle"><text x="120" y="56">確認しました</text><text x="120" y="69">電話します</text><text x="120" y="82">向かいます</text></g></svg><div class="st" style="margin-top:5mm">2. 届く</div><p>家族のLINEに、押した場所と時刻が届きます。</p></div>
+  <div><svg viewBox="-22 0 285 135"><rect x="75" y="2" width="90" height="131" rx="12" fill="#1f2a27"/><rect x="81" y="12" width="78" height="111" rx="3" fill="#cfdde6"/><rect x="90" y="50" width="64" height="26" rx="6" fill="#9fe08a"/><text x="122" y="67" font-size="10" text-anchor="middle" fill="#1f2a27">向かいます</text></svg><div class="st" style="margin-top:5mm">3. 返す</div><p>家族が返事のボタンを押します。</p></div>
+  <div><div data-dev="reply"></div><div class="st" style="margin-top:5mm">4. 画面に出る</div><p>誰がどうするかが、ボタンの画面に出ます。</p></div>
+ </div>
+ <div class="box" style="margin-top:13mm"><p class="lead"><b class="r">火事・事件・命に関わるときは、先に電話で119番か110番へ。</b></p><p style="margin-top:2mm">見守りボタンは、消防・警察・警備会社にはつながりません。停電やインターネットの不調で届かないこともあります。</p></div>
+ </div></section>
+
+<section class="p"><div class="who">ボタンを使う方へ</div><h1>困ったら、大きいボタンを1回押す</h1>
+ <div class="body cols" style="grid-template-columns:118mm 1fr;align-items:center">
+  <div data-dev="idle" data-label="1"></div>
+  <ol class="steps">
+   <li><span class="n">1</span><div><div class="st">大きいボタンを1回押す</div><p>画面が赤くなり、5、4、3と数えます。</p></div></li>
+   <li><span class="n">2</span><div><div class="st">そのまま待つ</div><p>5秒たつと送られます。緑の画面に「送りました」と出れば、届いています。</p></div></li>
+   <li><span class="n">3</span><div><div class="st">画面で返事を見る</div><p>「太郎さんが 向かいます」のように出ます。ふつうは音が鳴らないので、画面を見てください。</p></div></li>
+   <li><span class="n">4</span><div><div class="st">返事が来なければ、もう一度押す</div><p>押さなくても、家族へは自動で何度か知らせます。</p></div></li>
+  </ol>
+ </div></section>
+
+<section class="p"><div class="who">ボタンを使う方へ</div><h1>間違えて押したら、2秒の長押しで取り消す</h1>
+ <div class="body">
+ <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12mm">
+  <div><div data-dev="count"></div><div class="st" style="margin-top:5mm">1. 指を離す</div><p>数字が出ている5秒の間なら、取り消せます。</p></div>
+  <div><div data-dev="count2" data-press="1"></div><div class="st" style="margin-top:5mm">2. もう一度、長く押す</div><p>大きいボタンを2秒、押し続けます。</p></div>
+  <div><div data-dev="cancel"></div><div class="st" style="margin-top:5mm">3. 取り消せた</div><p>この画面が出れば、誰にも送られていません。</p></div>
+ </div>
+ <div class="box" style="margin-top:14mm"><p class="lead"><b>間に合わなくても大丈夫です。</b></p><p style="margin-top:2mm">「間違えて押した」と、家族に電話で伝えてください。あわてて何度も押しても、取り消しにはなりません。</p></div>
+ </div></section>
+
+<section class="p"><div class="who">ボタンを使う方へ</div><h1>画面の色で、いまの様子が分かります</h1>
+ <div class="body scr">
+  <div><div data-scr="idle"></div><p><b>黒：ふだん</b><br>時計が出ています。</p></div>
+  <div><div data-scr="count"></div><p><b>赤：もうすぐ送る</b><br>取り消すならこの間に。</p></div>
+  <div><div data-scr="sending"></div><p><b>青：送っている</b><br>そのまま待ちます。</p></div>
+  <div><div data-scr="sent"></div><p><b>緑：届いた</b><br>返事が来るのを待ちます。</p></div>
+  <div><div data-scr="unreach"></div><p><b>黄：届いていない</b><br>電話を使ってください。</p></div>
+  <div><div data-scr="drill"></div><p><b>紫：練習中</b><br>練習の知らせを送る画面です。</p></div>
+ </div></section>
+
+<section class="p"><div class="who">ボタンを使う方へ</div><h1>黄色い画面のときは、電話で家族に知らせる</h1>
+ <div class="body">
+ <table><thead><tr><th style="width:78mm">画面</th><th style="width:62mm">いつ出るか</th><th>どうするか</th></tr></thead><tbody>
+  <tr><td><div data-scr="unreach" style="width:64mm"></div></td><td>押したのに、60秒たっても届かないとき</td><td><b>電話で家族に知らせてください。</b><br>ボタンも自動で送り直しを続けます。</td></tr>
+  <tr><td><div data-scr="check" style="width:64mm"></div></td><td>押していないのに、インターネットにつながらないとき</td><td><b>家族に「画面が黄色い」と電話してください。</b><br>朝9時から夜8時までは、警報の音が鳴ることがあります。大きいボタンを1回押すと、音が止まります。</td></tr>
+ </tbody></table>
+ <div class="box" style="margin-top:9mm"><p><b>警報の音が鳴っているときに助けを呼ぶなら、大きいボタンを2回押します。</b><br>1回目で音が止まり、2回目で知らせが送られます。つながらない間は届かないので、電話も使ってください。</p></div>
+ </div></section>
+
+<section class="p"><div class="who">ボタンを使う方へ</div><h1>ときどき、家族と一緒に練習する</h1>
+ <div class="body cols" style="grid-template-columns:118mm 1fr;align-items:center">
+  <div data-dev="drill" data-label="2"></div>
+  <div><ol class="steps">
+   <li><span class="n">1</span><div><div class="st">横の小さいボタンを3秒押して、離す</div><p>画面が紫になります。</p></div></li>
+   <li><span class="n">2</span><div><div class="st">大きいボタンを1回押す</div><p>5秒たつと、主な連絡先の家族に「訓練」の知らせが届きます。</p></div></li>
+   <li><span class="n">3</span><div><div class="st">家族の返事を画面で見る</div><p>そのまま3分たつと、ふだんの画面に戻ります。</p></div></li>
+  </ol>
+  <div class="box" style="margin-top:8mm"><p><b>練習中に本当に困ったら</b><br>「本当の緊急は もう一度押す」と出ている間に、大きいボタンを押してください。本番の知らせに切り替わります。</p></div></div>
+ </div></section>
+
+<section class="p"><div class="who">ご家族へ</div><h1>知らせが届いたら、返事のボタンを押す</h1>
+ <div class="body cols" style="grid-template-columns:92mm 1fr;gap:14mm;align-items:center">
+  <div class="line"><p class="note" style="margin-bottom:2mm">見守りボタン</p><div class="msg"><div class="t">【緊急】「実家の居間」のボタンが押されました<br>12月26日(土) 21:14</div><div class="b">確認しました</div><div class="b">電話します</div><div class="b">向かいます</div></div><p class="note" style="margin-top:3mm">LINEに届く知らせの例</p></div>
+  <ol class="steps">
+   <li><span class="n">1</span><div><div class="st">3つのうち、どれか1つを押す</div><p>「向かいます #12」のような文がトークに送られます。#12は知らせの番号です。</p></div></li>
+   <li><span class="n">2</span><div><div class="st">親の画面と、ほかの家族に伝わる</div><p>親の画面には「太郎さんが 向かいます」と出ます。同じグループの家族にも伝わります。</p></div></li>
+   <li><span class="n">3</span><div><div class="st">電話をかける、または向かう</div><p>電話に出ないときは、近くの家族に頼むか、119番に相談してください。</p></div></li>
+  </ol>
+ </div></section>
+
+<section class="p"><div class="who">ご家族へ</div><h1>動ける人は「電話します」か「向かいます」</h1>
+ <div class="body">
+ <table><thead><tr><th style="width:58mm">返事</th><th style="width:92mm">選ぶとき</th><th>その後</th></tr></thead><tbody>
+  <tr><th class="lead">確認しました</th><td>見たが、まだ動けないとき</td><td>15分後に「対応できましたか」と聞き直します</td></tr>
+  <tr><th class="lead">電話します</th><td>これから親に電話するとき</td><td>聞き直しはありません</td></tr>
+  <tr><th class="lead">向かいます</th><td>これから親の家へ行くとき</td><td>聞き直しはありません</td></tr>
+  <tr><th class="lead">対応しました</th><td>用事が済んだとき、押し間違いだったとき</td><td>聞き直しの知らせに付くボタンです。「対応しました #12」と番号を付けて打っても伝わります</td></tr>
+ </tbody></table>
+ <div class="box" style="margin-top:10mm"><p><b>誰かが「確認しました」を押すと、くり返しの知らせは止まります。</b><br>ほかの人が動いてくれるとは限りません。後から「向かいます」などを押し直せます。</p></div>
+ </div></section>
+
+<section class="p"><div class="who">ご家族へ</div><h1>返事がない間は、30分後まで知らせをくり返す</h1>
+ <div class="body">
+ <svg viewBox="0 0 261 62" style="width:261mm;height:62mm">
+  <rect x="8" y="16" width="79.3" height="9" fill="#9dbfb2"/><rect x="87.3" y="16" width="158.7" height="9" fill="#175a4a"/>
+  <g font-size="5.6" fill="#1f2a27"><text x="8" y="10">主な連絡先へ</text><text x="87.3" y="10">予備の連絡先も加えて、全員へ</text></g>
+  <g id="tl"></g>
+ </svg>
+ <div class="cols" style="grid-template-columns:1fr 1fr;margin-top:0">
+  <div><div class="st">誰かが返事をすると</div><p style="margin-top:2mm">くり返しは止まります。返事はほかの家族にも伝わります。</p></div>
+  <div><div class="st">30分たっても返事がないと</div><p style="margin-top:2mm">自動のくり返しは終わり、管理する人へ連絡が行きます。後からでも返事はできます。</p></div>
+ </div>
+ <div class="box" style="margin-top:9mm"><p><b>電話の呼び出しも使う場合</b><br>3分たっても返事がないと、家族へ順番に電話がかかります。出ても声は聞こえません。LINEを開いて返事をしてください。</p></div>
+ </div></section>
+
+<section class="p"><div class="who">ご家族へ</div><h1>使い始める前に、家族で5つ済ませる</h1>
+ <div class="body cols" style="grid-template-columns:1.25fr 1fr;gap:14mm">
+  <ol class="steps" style="gap:6mm">
+   <li><span class="n">1</span><div><div class="st">LINEのグループに入る</div><p>「見守りボタン」も入ったグループです。</p></div></li>
+   <li><span class="n">2</span><div><div class="st">LINEの通知をオンにする</div><p>グループの通知を切っていると、気づけません。</p></div></li>
+   <li><span class="n">3</span><div><div class="st">主に動く人を決める</div><p>近くに住む人、夜に出られる人を話し合います。</p></div></li>
+   <li><span class="n">4</span><div><div class="st">親と一緒に練習する</div><p>返事が親の画面に出るか確かめます。</p></div></li>
+   <li><span class="n">5</span><div><div class="st">呼び出しの電話番号を登録する</div><p>電話の呼び出しも使う場合です。「見守り 緊急」として電話帳に入れ、自動応答を切ります。</p></div></li>
+  </ol>
+  <div class="box" style="align-self:start"><div class="st">グループで使える言葉</div>
+   <p style="margin-top:5mm"><b>状態</b><br>ボタンが正常につながっているかを返します。</p>
+   <p style="margin-top:5mm"><b>ヘルプ</b><br>使える言葉の一覧を返します。</p>
+   <p style="margin-top:5mm">ふだんの会話には反応しません。</p></div>
+ </div></section>
+
+<section class="p"><div class="who">ご家族へ</div><h1>できないことを、先に知っておく</h1>
+ <div class="body">
+ <table><tbody>
+  <tr><th style="width:72mm">倒れたことには気づけない</th><td>押したときだけ知らせます。位置、映像、声も送りません。</td></tr>
+  <tr><th>停電すると、その場では届かない</th><td>家のインターネットも止まるためです。押した記録は残り、つながると送られます。3時間ほど連絡が途絶えると、管理する人へ知らせます。</td></tr>
+  <tr><th>家の外では使えない</th><td>家のWi-Fiにつないで使います。USBの電源も、つないだままにします。</td></tr>
+  <tr><th>会話が一度システムを通る</th><td>返事を見分けるためです。関係のない会話は保存しません。気になるときは、知らせ専用のグループを作ってください。</td></tr>
+  <tr><th>なくすとWi-Fiの情報が読まれうる</th><td>すぐ管理する人へ伝え、ボタンを止めてもらいます。家のWi-Fiのパスワードも変えてください。</td></tr>
+ </tbody></table>
+ </div></section>
+
+<section class="p"><div class="who">ご家族へ</div><h1>よくある質問</h1>
+ <div class="body"><dl>
+  <div><dt>親があわてて何度も押したら、どうなりますか</dt><dd>知らせは送られます。続けて押した分は、1件の知らせにまとまります。</dd></div>
+  <div><dt>押したときに音は鳴りますか</dt><dd>ふつうは鳴りません。不審者に気づかれないためです。鳴る設定にもできます。</dd></div>
+  <div><dt>音が鳴らなくても、故障に気づけますか</dt><dd>1時間ごとに自動で点検し、つながらないと画面が黄色になります。30分続くと、朝9時から夜8時の間は警報の音も鳴ります。</dd></div>
+  <div><dt>親の家と義理の親の家で、分けて使えますか</dt><dd>分けられます。家ごとにボタンを置き、別々のLINEグループに知らせます。</dd></div>
+  <div><dt>毎月のお金はかかりますか</dt><dd>知らせる仕組みは、ふつうの使い方なら無料の範囲で動きます。機器代、電気代、インターネット代、ドメイン代（インターネット上の住所の年間費用）は別にかかります。</dd></div>
+ </dl></div></section>
+
+<section class="p" id="poster"><h1 style="font-size:var(--s-big);margin-bottom:7mm">困ったら、大きいボタンを1回</h1>
+ <div class="body cols" style="grid-template-columns:118mm 1fr;gap:14mm;align-items:center;padding-bottom:6mm">
+  <div><div data-dev="idle" data-label="1"></div>
+   <p class="lead" style="margin-top:8mm"><b>間違えたら</b><br>いったん離して、2秒の長押し<br>（5秒以内）</p></div>
+  <div><p class="lead"><b>画面が黄色いとき、返事がないときは<br>家族に電話する</b></p>
+   <div class="fill">名前と電話番号</div><div class="fill"></div><div class="fill"></div>
+   <div style="background:var(--red);color:#fff;padding:6mm 7mm;margin-top:9mm"><p class="lead"><b>火事・救急は119　事件は110</b></p><p>先に電話してください</p></div></div>
+ </div></section>
+
+<script>
+(() => {
+ // 色と文言は firmware/src/view.cpp に合わせる
+ const K="#111827",R="#B91C1C",G="#166534",B="#1D4ED8",Y="#FACC15",P="#6D28D9",A="#374151",W="#fff";
+ const S={idle:[K,W,[["10:24",48],["緊急ボタン",34],["つながっています",20]]],
+  count:[R,W,[["5",48],["秒後に送ります",28],["取り消しは2秒長押し",20]]],
+  count2:[R,W,[["3",48],["秒後に送ります",28],["取り消しは2秒長押し",20]]],
+  cancel:[A,W,[["取り消しました",32],["誰にも送っていません",20]]],
+  sending:[B,W,[["送っています",34],["そのままお待ちください",20]]],
+  sent:[G,W,[["送りました",34],["12月26日 21:14",20],["返事を待っています",20]]],
+  reply:[G,W,[["太郎さんが",34],["向かいます",34]]],
+  unreach:[Y,K,[["つながりません",32],["電話を使ってください",20],["送り直しています",20]]],
+  check:[Y,K,[["通信できません",32],["家族に電話してください",20],["ボタンで音を止める",20]]],
+  drill:[P,W,[["大きいボタンを",28],["押してください",28]],"訓練"]};
+ const inner=k=>{const [bg,fg,ls,tag]=S[k];const top=tag?24:0;const tot=ls.reduce((a,l)=>a+l[1]+6,-6);let y=top+(135-top-tot)/2;
+  let o=`<rect width="240" height="135" fill="${bg}"/>`;
+  if(tag)o+=`<text x="120" y="20" font-size="18" text-anchor="middle" fill="${fg}">${tag}</text>`;
+  for(const [t,s] of ls){o+=`<text x="120" y="${y+s*.86}" font-size="${s*.94}" text-anchor="middle" fill="${fg}">${t}</text>`;y+=s+6}return o};
+ for(const e of document.querySelectorAll("[data-scr]"))e.innerHTML=`<svg viewBox="0 0 240 135">${inner(e.dataset.scr)}</svg>`;
+ for(const e of document.querySelectorAll("[data-dev]")){const l=e.dataset.label;
+  // 大きいボタンは画面の右、小さいボタンは上の側面
+  e.innerHTML=`<svg viewBox="0 0 380 ${l?285:180}"><g transform="translate(0,${l?52:0})">
+  <rect x="236" y="4" width="46" height="14" rx="4" fill="${l==="2"?"#c8321f":"#8b9691"}"/>
+  <rect x="4" y="12" width="372" height="164" rx="20" fill="#dfe5e2" stroke="#8b9691" stroke-width="2"/>
+  <svg x="22" y="26" width="240" height="135" viewBox="0 0 240 135">${inner(e.dataset.dev)}</svg>
+  <rect x="284" y="46" width="72" height="96" rx="16" fill="#c8321f"/>
+  ${e.dataset.press?'<text x="320" y="101" font-size="22" text-anchor="middle" fill="#fff">2秒</text>':""}
+  ${l?`<text x="320" y="208" font-size="19" text-anchor="middle" fill="#1f2a27">大きいボタン</text>`:""}
+  ${l==="2"?`<text x="259" y="-10" font-size="19" text-anchor="middle" fill="#1f2a27">横の小さいボタン</text>`:""}</g></svg>`}
+ const x=[0,3,6,9,10,20,30].map(v=>8+v*238/30),m=[0,3,6,9,10,20,30];
+ document.getElementById("tl").innerHTML=m.map((v,i)=>`<circle cx="${x[i]}" cy="20.5" r="3" fill="#c8321f"/><text x="${x[i]+(i===3?-3:i===4?4.5:0)}" y="36" font-size="6.6" text-anchor="middle" fill="#1f2a27">${v}分</text>`).join("")+
+  `<text x="4" y="50" font-size="5" fill="#52605b">赤い丸が、LINEに知らせが届く時刻です</text>`;
+ const ps=[...document.querySelectorAll(".p")];
+ ps.forEach((p,i)=>{if(i&&p.id!=="poster")p.insertAdjacentHTML("beforeend",`<div class="foot"><span>見守りボタン 使い方ガイド</span><span>${i+1}</span></div>`);
+  if(p.id==="poster")p.insertAdjacentHTML("beforeend",`<div class="foot"><span>この紙は、ボタンの近くや電話のそばに貼ってください</span></div>`)});
+ document.title+=(o=>o.length?` (はみ出し: ${o})`:"")(ps.map((p,i)=>{const b=p.querySelector(".body");return b&&b.scrollHeight>b.clientHeight+1?i+1:0}).filter(Boolean));
+})();
+</script></body></html>
