@@ -96,7 +96,7 @@ describe("呼び出しの順番", () => {
     await advance(3 * MINUTE - SECOND);
     expect(await poll(caller.auth)).toBeNull();
     await advance(SECOND);
-    expect(await poll(caller.auth)).toMatchObject({ number: NUMBERS[0], ring_seconds: 30, talk_seconds: 60, test: false });
+    expect(await poll(caller.auth)).toMatchObject({ number: NUMBERS[0], ring_seconds: 20, talk_seconds: 60, test: false });
   });
 
   it("出なければ次の人へ。一巡したら 2 分休み、3 巡で終えて管理者へ知らせる", async () => {

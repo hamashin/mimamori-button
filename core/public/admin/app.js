@@ -168,7 +168,7 @@ const ACTIONS = {
     const [name, number] = [field("名前", "", "太郎"), field("電話番号", "", "090-0000-0000")];
     number.input.type = "tel";
     openDialog({
-      title: "掛け先を追加", body: [name.el, number.el, h("p", { className: "sub" }, "緊急のときに電話がかかることを、本人に伝えてから登録してください。番号は暗号化して保存し、後からは末尾 4 桁だけを表示します。")], ok: "追加",
+      title: "掛け先を追加", body: [name.el, number.el, h("p", { className: "sub" }, "緊急のときに電話がかかることを、本人に伝えてから登録してください。本人のスマホには、発信スマホの番号を「見守り 緊急」として連絡先に登録してもらい、自動応答を切ってもらいます。番号は暗号化して保存し、後からは末尾 4 桁だけを表示します。")], ok: "追加",
       onOk: () => api("/phones", "POST", { name: name.input.value, number: number.input.value }).then(() => null),
     });
   },
