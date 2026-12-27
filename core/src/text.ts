@@ -89,9 +89,16 @@ export function speechText(e: EventText): string {
 
 /** 「向かいます #12」を読み取る。それ以外の発言は null */
 export function parseReply(text: string, labels: string[]): { label: string; number: number } | null {
-  const m = /^(.+?)\s*[#＃](\d{1,9})$/.exec(text.trim());
-  return m && labels.includes(m[1]!) ? { label: m[1]!, number: Number(m[2]) } : null;
+  const m = /^(.+?)\s*[#＃]([\d０-９]{1,9})$/.exec(text.trim());
+  return m && labels.includes(m[1]!) ? { label: m[1]!, number: Number(m[2]!.normalize("NFKC")) } : null;
 }
+
+/** 使い方を尋ねる発言か、番号付きの返答の書き間違い (例: 「むかいます #1」「向かいます#」) か */
+export const asksHelp = (text: string): boolean =>
+  /^(?:ヘルプ|へるぷ|help|使い方|使いかた|コマンド)(?:は|を教えて)?[？?]?$/i.test(text.trim()) || /^[^\s#＃]{1,20}\s*[#＃]\s*[\d０-９]*$/.test(text.trim());
+
+export const helpText = (labels: string[]): string => ["使える言葉", "・状態 … 端末の最後の点検の結果", "・ヘルプ … この案内", "",
+  "通知への返答 (番号は通知の # の数字)", ...labels.map((l) => `・${l} #12`)].join("\n");
 
 /** 「状態」「接続状況を教えて」など、端末の状態を尋ねる発言か。雑談に反応しないよう、全体が一致したときだけ */
 export const asksStatus = (text: string): boolean =>

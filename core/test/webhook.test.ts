@@ -202,6 +202,85 @@ describe("端末の状態を尋ねる", () => {
   });
 });
 
+describe("使い方の案内", () => {
+  const HELP = `使える言葉
+・状態 … 端末の最後の点検の結果
+・ヘルプ … この案内
+
+通知への返答 (番号は通知の # の数字)
+・確認しました #12
+・電話します #12
+・向かいます #12
+・対応しました #12`;
+  const user = { type: "user", userId: "U1" };
+  const seedUser = () => sqlOf(ctx.stub, "UPDATE contacts SET kind='line_user'");
+  const mention = (text: string, isSelf: boolean) => webhook([{ type: "message", webhookEventId: crypto.randomUUID(), replyToken: "rt", source: group("G1"),
+    message: { type: "text", text: `@見守り ${text}`, mention: { mentionees: [{ index: 0, length: 4, type: "user", isSelf }] } } }]);
+
+  it("個人のトークでは、分からない文に必ず案内を返す", async () => {
+    await seedHome(ctx, ["U1"]);
+    await seedUser();
+    await say("元気ですか", user);
+    expect(answers()).toEqual([HELP]);
+    expect(ctx.http.pushes).toHaveLength(0);
+  });
+
+  it.each(["ヘルプ", "使い方", "使い方は？", "コマンド", "help", "向かいます＃", "むかいます #1"])("グループでは「%s」に案内を返す", async (text) => {
+    await seedHome(ctx, ["G1"]);
+    await say(text, group("G1"));
+    expect(answers()).toEqual([HELP]);
+  });
+
+  it("グループの雑談には返さない", async () => {
+    await seedHome(ctx, ["G1"]);
+    for (const t of ["今日は寒いね", "確認しました", "向かいます", "ヘルプの人が来る", "使い方が分からない", "登録しておいて", "1番 #桜"]) await say(t, group("G1"));
+    await mention("元気？", false);
+    expect(ctx.http.calls).toHaveLength(0);
+  });
+
+  it("メンションされたら、分かる文には答え、分からない文には案内を返す", async () => {
+    await seedHome(ctx, ["G1"]);
+    await mention("元気？", true);
+    await mention("状態", true);
+    expect(answers()[0]).toBe(HELP);
+    expect(answers()[1]).toContain("まだ点検がありません");
+  });
+
+  it("新しい通知がある間は、番号を付け忘れた返答に案内を返す", async () => {
+    const e = await pressed();
+    await say("向かいます", group("G1"));
+    expect(answers()).toEqual([`番号がないため、返答を受け付けていません\n\n${HELP}`]);
+    expect((await e.view()).state).toBe("notified");
+    ctx.clock.now += 25 * 60 * MINUTE;
+    await say("向かいます", group("G1"));
+    expect(answers()).toHaveLength(1);
+  });
+
+  it("全角の番号でも返答を受け付ける", async () => {
+    const e = await pressed();
+    await say("向かいます ＃１", group("G1"));
+    expect((await e.view()).state).toBe("replied");
+  });
+
+  it("ない番号への返答は、受け付けていないと伝える", async () => {
+    await pressed();
+    await say("向かいます #9", group("G1"));
+    expect(answers()).toEqual([`#9 の通知が見つからないため、返答を受け付けていません\n\n${HELP}`]);
+  });
+
+  it("登録の番号を書き間違えたら、書き方を返す", async () => {
+    for (const t of ["登録", "登録 1234", "登録 123456789"]) await say(t, group("G404"));
+    expect(answers()).toEqual(Array(3).fill("「登録 12345678」のように、管理画面に出た 8 桁の番号を付けて送ってください"));
+  });
+
+  it("登録していない相手には案内を返さない", async () => {
+    await say("ヘルプ", group("G404"));
+    await say("元気ですか", { type: "user", userId: "U9" });
+    await say("向かいます #1", group("G404"));
+    expect(ctx.http.calls).toHaveLength(0);
+  });
+});
+
 describe("連絡先の登録", () => {
   it("登録番号でグループが連絡先になり、宛先は暗号化されている", async () => {
     const { code } = await ctx.stub.createEnrollCode("親族グループ");
