@@ -124,7 +124,7 @@ class App {
     view_.draw(s, t);
   }
 
-  /** USB からの初期設定。「SETUP {JSON}」の 1 行を受け取る。保存した値は読み出せない */
+  /** USB からの初期設定。「SETUP {JSON}」の 1 行を受け取る。設定を読み出す命令は用意しない */
   void readSerial() {
     while (Serial.available()) {
       const char c = Serial.read();
@@ -147,7 +147,7 @@ class App {
   Settings settings_;
   View view_;
   Flow flow_{settings_, newId};
-  Checker checker_{static_cast<int>((ESP.getEfuseMac() >> 40) % 10), settings_.restarted()};
+  Checker checker_{settings_.restarted()};
   bool configured_ = false, sending_ = false, checked_ = false;
   std::string toast_, line_;
   int64_t toastUntil_ = 0;

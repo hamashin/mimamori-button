@@ -82,6 +82,10 @@ for (const [table, allowed] of [["devices", ["name", "enabled", "press_sound"]],
     const patch = parsePatch(await body(c), allowed);
     return patch ? respond(c, await coreStub(c.env).adminPatch(table, c.req.param("id"), patch)) : invalid(c);
   });
+  admin.delete(`/api/${table}/:id`, async (c) => {
+    const r = await coreStub(c.env).adminDelete(table, c.req.param("id"));
+    return r === "ok" ? c.json({ ok: true }) : c.json({ error: r }, r === "not_found" ? 404 : 409);
+  });
 }
 admin.put("/api/devices/:id/routes", async (c) => {
   const b = await body(c);
@@ -90,7 +94,7 @@ admin.put("/api/devices/:id/routes", async (c) => {
 });
 admin.post("/api/devices/:id/drill", async (c) => {
   const view = await coreStub(c.env).startDrill(c.req.param("id"));
-  return view ? c.json(view, 202) : c.json({ error: "not_found" }, 404);
+  return typeof view === "string" ? c.json({ error: view }, view === "not_found" ? 404 : 429) : c.json(view, 202);
 });
 admin.post("/api/enroll-codes", async (c) => {
   const n = name((await body(c)).name);

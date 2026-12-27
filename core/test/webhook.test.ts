@@ -59,7 +59,7 @@ describe("返答", () => {
 
   it("返答後は再通知しない", async () => {
     await pressed(["G1"], ["G2"]);
-    await say("確認しました #1", group("G1"));
+    await say("向かいます #1", group("G1"));
     ctx.http.calls = [];
     await at(120);
     expect(ctx.http.calls).toHaveLength(0);
@@ -144,7 +144,7 @@ describe("返答", () => {
 describe("端末の状態を尋ねる", () => {
   const checked = (id: string, at: number) => sqlOf(ctx.stub, "UPDATE devices SET last_check_at=? WHERE id=?", at, id);
   const DAY = 24 * 60 * MINUTE;
-  const NOTE = "\n点検は 1 日 1 回です。その後に切れた場合は、次の点検まで分かりません";
+  const NOTE = "\n点検は 1 時間ごとです。その後に切れた場合は、すぐには分かりません";
 
   it.each(["状態", "接続状態", "端末の状態は？", "接続状況を教えて", "状態を確認", " 状態? "])("「%s」に、最後の点検の結果を応答する (通数に数えられない)", async (text) => {
     const d = await seedHome(ctx, ["G1"]);
@@ -169,12 +169,12 @@ describe("端末の状態を尋ねる", () => {
     ].sort());
   });
 
-  it("朝の期限までは、前の日の点検があれば正常とみなす", async () => {
+  it("最後の点検から 3 時間までは正常とみなす", async () => {
     const d = await seedHome(ctx, ["G1"]);
     await checked(d.id, T0 - 60 * MINUTE);
-    ctx.clock.now = Date.parse("2036-12-27T10:59:00+09:00");
+    ctx.clock.now = T0 + 119 * MINUTE;
     await say("状態", group("G1"));
-    ctx.clock.now = Date.parse("2036-12-27T11:00:00+09:00");
+    ctx.clock.now = T0 + 120 * MINUTE;
     await say("状態", group("G1"));
     expect(answers().map((a) => /」: (\S+)/.exec(a)![1])).toEqual(["正常", "点検が届いていません"]);
   });

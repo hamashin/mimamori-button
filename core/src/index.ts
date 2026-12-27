@@ -75,6 +75,7 @@ app.use("/v1/*", bodyLimit({ maxSize: DEVICE_BODY_MAX, onError: (c) => c.json({ 
 app.post("/v1/events", async (c) => {
   const input = parseEvent(await jsonBody(c));
   if (!input) return c.json({ error: "invalid" }, 400);
+  if (input.drill && !(await coreStub(c.env).acceptsDrill(c.get("deviceId"), input.event_id))) return c.json({ error: "too_many_drills" }, 429);
   const view = await coreStub(c.env).createEvent(c.get("deviceId"), input);
   return view ? c.json(view, 202) : c.json({ error: "conflict" }, 409);
 });

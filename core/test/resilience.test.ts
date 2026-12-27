@@ -104,13 +104,13 @@ describe("管理者への通知", () => {
 });
 
 it("前の送信が応答待ちでも、新しい通知はすぐに送る", async () => {
-  const d = await seedHome(ctx, ["G1"]);
+  const [d, other] = [await seedHome(ctx, ["G1"]), await seedHome(ctx, ["G2"])];
   let release = () => {};
   const blocked = new Promise<void>((r) => { release = r; });
   ctx.http.handler = async () => { await blocked; return Response.json({}); };
   await press(d.id);
   const alarm = runDurableObjectAlarm(ctx.stub); // 応答がないまま、アラームが動き続けている
-  await press(d.id);
+  await press(other.id);
   for (let i = 0; i < 100 && ctx.http.pushes.length < 2; i++) await new Promise((r) => setTimeout(r, 5));
   const sent = ctx.http.pushes.length;
   release();
@@ -121,8 +121,8 @@ it("前の送信が応答待ちでも、新しい通知はすぐに送る", asyn
 });
 
 it("1 件の再通知の処理が失敗しても、ほかの通知は送る", async () => {
-  const d = await seedHome(ctx, ["G1"]);
-  const [bad, good] = [await press(d.id), await press(d.id)];
+  const [a, b] = [await seedHome(ctx, ["G1"]), await seedHome(ctx, ["G2"])];
+  const [bad, good] = [await press(a.id), await press(b.id)];
   await at(1);
   await sqlOf(ctx.stub, "CREATE TRIGGER broken BEFORE UPDATE OF step ON events WHEN NEW.id='" + bad + "' BEGIN SELECT RAISE(ABORT, 'x'); END");
   ctx.http.calls = [];

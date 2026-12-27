@@ -48,6 +48,11 @@ CREATE TABLE hook_jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL U
   last_error TEXT, created_at INTEGER NOT NULL);
 CREATE INDEX hook_jobs_due ON hook_jobs(status, next_attempt_at);
 CREATE INDEX hook_jobs_event ON hook_jobs(event_id, hook_id);
+`, `
+ALTER TABLE events ADD COLUMN followup INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE events ADD COLUMN nudges INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE event_aliases(id TEXT PRIMARY KEY, event_id TEXT NOT NULL);
+CREATE INDEX event_aliases_event ON event_aliases(event_id);
 `];
 
 /** 未適用の版だけを順に適用し、適用後の版番号を返す。版ごとに取り消し可能なまとまりとして実行する */

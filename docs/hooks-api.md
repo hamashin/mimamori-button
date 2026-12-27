@@ -50,7 +50,7 @@
 
 | 項目 | 型 | 意味 |
 |---|---|---|
-| `type` | 文字列 | pressed 押された、replied 返答があった、closed 対応済みになった、test 管理画面からの試し |
+| `type` | 文字列 | pressed 押された、replied 返答があった、closed 対応済みになったか、端末を使わない設定にした、test 管理画面からの試し |
 | `event_id` | 文字列 | 通知の ID。同じ通知の `pressed`・`replied`・`closed` で共通 |
 | `number` | 整数 | 通知の番号。`test` では 0 |
 | `drill` | 真偽 | 訓練と試しでは `true` |

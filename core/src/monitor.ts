@@ -14,17 +14,18 @@ export type DeviceRow = { id: string; name: string; last_check_at: number | null
 
 export type CheckState = "off" | "never" | "ok" | "missing";
 
-/** 尋ねられたときに答える端末の状態。点検は 1 日 1 回なので、期限までは前の日の点検で判断する */
-export function checkState(d: { enabled: number; last_check_at: number | null }, now: number, deadlineHour: number): CheckState {
+/** 尋ねられたときに答える端末の状態 */
+export function checkState(d: { enabled: number; last_check_at: number | null }, now: number, silentMinutes: number): CheckState {
   if (!d.enabled) return "off";
   if (d.last_check_at === null) return "never";
-  const start = jstDayStart(now);
-  return d.last_check_at >= (now < start + deadlineHour * HOUR ? start - DAY : start) ? "ok" : "missing";
+  return now - d.last_check_at < silentMinutes * MINUTE ? "ok" : "missing";
 }
 
-/** 今日の期限までに点検が届いていない端末。今日登録した端末は、まだ点検の時刻を迎えていないことがあるので除く */
-export function missingChecks(devices: DeviceRow[], now: number, deadlineHour: number): DeviceRow[] {
-  const start = jstDayStart(now);
-  if (now < start + deadlineHour * HOUR) return [];
-  return devices.filter((d) => d.created_at < start && (d.last_check_at ?? 0) < start);
+/** 点検が途絶えた端末。days は途絶えてからの日数で、1 日ごとに知らせ直すために使う。登録しただけの端末は 1 日待つ */
+export function missingChecks(devices: DeviceRow[], now: number, silentMinutes: number): { device: DeviceRow; from: number; days: number }[] {
+  return devices.flatMap((device) => {
+    const from = device.last_check_at ?? device.created_at;
+    const limit = device.last_check_at === null ? DAY : silentMinutes * MINUTE;
+    return now - from < limit ? [] : [{ device, from, days: Math.floor((now - from) / DAY) }];
+  });
 }

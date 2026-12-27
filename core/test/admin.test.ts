@@ -152,9 +152,17 @@ describe("通知の操作", () => {
 
   it("履歴は新しい順に 50 件まで", async () => {
     const d = await seedHome(ctx, ["G1"]);
-    for (let i = 0; i < 52; i++) await ctx.stub.createEvent(d.id, eventInput());
+    for (let i = 0; i < 52; i++) await ctx.stub.createEvent(d.id, eventInput({ drill: true }));
     const { events } = await state();
     expect([events.length, events[0].number, events[49].number]).toEqual([50, 52, 3]);
+  });
+
+  it("使わない設定にしたものだけを消せる", async () => {
+    const d = await seedHome(ctx, ["G1"]);
+    expect((await admin(`/devices/${d.id}`, undefined, "DELETE")).status).toBe(409);
+    await admin(`/devices/${d.id}`, { enabled: false }, "PATCH");
+    expect((await admin(`/devices/${d.id}`, undefined, "DELETE")).status).toBe(200);
+    expect((await admin(`/devices/${d.id}`, undefined, "DELETE")).status).toBe(404);
   });
 
   it("書き出しと復元", async () => {

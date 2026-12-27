@@ -19,6 +19,7 @@ const ERRORS = {
   bad_header: "ヘッダーを確かめてください。1 行に 1 つ、「名前: 値」の形で 10 個まで、半角で書きます。",
   bad_body: "本文を確かめてください。JSON として正しいこと、使える項目だけを {{ }} で囲んでいること、4,000 文字以内であることが必要です。",
   too_many: "登録できる数の上限です。使っていない連携先を消すか、.env の HOOK_MAX を増やしてください。",
+  in_use: "使っている間は消せません。先に「使う」を外して保存してください。", too_many_drills: "この端末の訓練は、今日の上限に達しました。明日、もう一度お試しください。",
   hook_failed: "届けられませんでした。",
   webhook_failed: "届けられませんでした。.env の ADMIN_WEBHOOK_URL を確かめてください。",
 };
@@ -35,7 +36,7 @@ const when = (iso) => iso ? new Date(iso).toLocaleString("ja-JP", { timeZone: "A
 const minutesSince = (iso, now) => (Date.parse(now) - Date.parse(iso)) / 60_000;
 const button = (text, onclick, className = "quiet") => h("button", { type: "button", className, onclick }, text);
 const STATES = { sending: "送信中", notified: "返答待ち", replied: "返答あり", closed: "終了" };
-const KINDS = { first: "初回", renotify: "再通知", nudge: "再押下", share: "返答の知らせ" };
+const KINDS = { first: "初回", renotify: "再通知", nudge: "再押下", share: "返答の知らせ", followup: "対応の確認" };
 const RESULTS = { accepted: "送信済み", pending: "送信待ち", failed: "失敗", cancelled: "取り消し" };
 const CALLS = { queued: "待機中", assigned: "かける直前", dialing: "呼び出し中", answered: "通話中", done: "出た", no_answer: "出なかった", failed: "失敗", cancelled: "中止" };
 const HOOK_EVENTS = { pressed: "ボタンが押された", replied: "返答があった", closed: "対応済みになった" };
@@ -73,13 +74,26 @@ const showKey = (title, bearer) => ({
   title, body: [h("p", {}, "この鍵は今だけ表示します。機器に設定してから閉じてください。"), h("code", {}, bearer)],
 });
 
+const DELETE_NOTES = {
+  devices: "この端末の通知の履歴も、すべて消えます。端末の鍵は使えなくなります。",
+  contacts: "この連絡先には通知が届かなくなります。過去の返答に残る名前は、保存期間が過ぎると消えます。",
+  phones: "電話番号を消し、順番からも外します。", callers: "発信スマホの鍵は使えなくなります。", agents: "ホームラボの鍵は使えなくなります。",
+};
+/** 誤って消さないように、使わない設定にしたものだけに出す */
+const deleteButton = (kind, item) => !item.enabled && h("p", { className: "actions" }, button("消す", () => openDialog({
+  title: `「${item.name}」を消す`, ok: "消す", danger: true,
+  body: [h("p", {}, `${DELETE_NOTES[kind]}元に戻せません。`), h("p", { className: "sub" }, "ホームラボに書き出したバックアップには、その保存期間が過ぎるまで残ります。")],
+  onOk: () => api(`/${kind}/${item.id}`, "DELETE").then(() => null),
+}), "quiet red"));
+
 function editDialog(kind, item) {
   const name = field(kind === "devices" ? "M5 の名前 (通知に出ます)" : "名前", item.name);
   const enabled = check("使う", item.enabled);
   const sound = kind === "devices" ? check("ボタンを押したときと、返答が来たときに音を鳴らす", item.press_sound) : null;
-  const note = sound && h("p", { className: "sub" }, "強盗などのときに気づかれないように、最初は鳴らさない設定です。変えた内容は、次の毎日の点検か、M5 の電源を入れ直したときに反映されます。通信できないときの昼間の警報は、この設定に関わらず鳴ります。");
+  const note = sound && h("p", { className: "sub" }, "強盗などのときに気づかれないように、最初は鳴らさない設定です。変えた内容は、次の点検 (1 時間ごと) か、M5 の電源を入れ直したときに反映されます。通信できないときの昼間の警報は、この設定に関わらず鳴ります。");
+  const stop = kind === "devices" && h("p", { className: "sub" }, "「使う」を外すと、返答待ちの通知、再通知、電話、読み上げも終わります。");
   openDialog({
-    title: `「${item.name}」の変更`, body: [name.el, sound?.el, note, enabled.el].filter(Boolean), ok: "保存",
+    title: `「${item.name}」の変更`, body: [name.el, sound?.el, note, enabled.el, stop, deleteButton(kind, item)].filter(Boolean), ok: "保存",
     onOk: () => api(`/${kind}/${item.id}`, "PATCH", { name: name.input.value, ...(sound && { press_sound: sound.input.checked }), enabled: enabled.input.checked }).then(() => null),
   });
 }
@@ -89,7 +103,7 @@ function callerDialog(caller) {
   const due = h("input", { type: "date", value: caller.sim_due ?? "" });
   openDialog({
     title: `「${caller.name}」の変更`, ok: "保存",
-    body: [name.el, enabled.el, h("label", {}, "SIM の次の手続きの日 (なければ空)", due), h("p", { className: "sub" }, "使わないと止まる SIM のために、期限の前に管理者へ知らせます。")],
+    body: [name.el, enabled.el, h("label", {}, "SIM の次の手続きの日 (なければ空)", due), h("p", { className: "sub" }, "使わないと止まる SIM のために、期限の前に管理者へ知らせます。"), deleteButton("callers", caller)].filter(Boolean),
     onOk: () => api(`/callers/${caller.id}`, "PATCH", { name: name.input.value, enabled: enabled.input.checked, sim_due: due.value || null }).then(() => null),
   });
 }
@@ -97,7 +111,7 @@ function callerDialog(caller) {
 function phoneDialog(phone) {
   const [name, enabled, monthly] = [field("名前", phone.name), check("使う", phone.enabled), check("毎月 1 日の 11 時ごろ、試しに電話をかける", phone.monthly)];
   openDialog({
-    title: `「${phone.name}」の変更`, ok: "保存", body: [name.el, enabled.el, monthly.el],
+    title: `「${phone.name}」の変更`, ok: "保存", body: [name.el, enabled.el, monthly.el, deleteButton("phones", phone)].filter(Boolean),
     onOk: () => api(`/phones/${phone.id}`, "PATCH", { name: name.input.value, enabled: enabled.input.checked, monthly: monthly.input.checked }).then(() => null),
   });
 }
@@ -299,7 +313,7 @@ function problems(s) {
   const list = [];
   for (const d of s.devices.filter((x) => x.enabled)) {
     if (!d.routes.some((r) => r.tier === "primary")) list.push(`「${d.name}」の通知先が決まっていません`);
-    if (d.last_check_at && minutesSince(d.last_check_at, s.now) > 25 * 60) list.push(`「${d.name}」の点検が届いていません`);
+    if (d.last_check_at && minutesSince(d.last_check_at, s.now) > s.check_silent_minutes) list.push(`「${d.name}」の点検が届いていません`);
   }
   for (const a of s.agents.filter((x) => x.enabled && x.last_seen_at)) if (minutesSince(a.last_seen_at, s.now) > 15) list.push(`「${a.name}」との接続が途絶えています`);
   for (const c of s.callers.filter((x) => x.enabled && x.last_seen_at)) if (minutesSince(c.last_seen_at, s.now) > 15) list.push(`「${c.name}」との接続が途絶えています。電話がかかりません`);
@@ -337,7 +351,7 @@ function render(s) {
       h("p", { className: "sub" }, `主な連絡先: ${tier(d, "primary")} / 予備: ${tier(d, "backup")}`),
       d.phones.length > 0 && h("p", { className: "sub" }, `電話の順番: ${d.phones.map((id) => phoneNames.get(id)).join(" → ")}`),
       d.hooks.length > 0 && h("p", { className: "sub" }, `外部連携: ${d.hooks.map((id) => hookNames.get(id)).join("、")}`),
-      h("p", { className: "sub" }, `最後の点検: ${when(d.last_check_at)}${d.last_check ? `、電波 ${d.last_check.rssi} dBm、版 ${d.last_check.firmware}` : ""}`),
+      h("p", { className: "sub" }, `最後の点検: ${when(d.last_check_at)}${d.last_check ? `、電波 ${d.last_check.rssi} dBm${d.last_check.battery === null ? "" : `、電池 ${d.last_check.battery}%`}、版 ${d.last_check.firmware}` : ""}`),
       h("p", { className: "sub" }, `押したときの音: ${d.press_sound ? "鳴らす" : "鳴らさない"}`)),
     h("div", { className: "actions" }, button("通知先", () => routesDialog(d, s.contacts)), button("電話", () => phoneRoutesDialog(d, s.phones)), button("連携", () => hookRoutesDialog(d, s.hooks)), d.enabled && button("訓練", () => drillDialog(d), "quiet red"), button("変更", () => editDialog("devices", d)))))
     : [empty("端末はまだありません。先に連絡先を追加してから、端末を追加してください。")]));

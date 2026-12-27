@@ -127,30 +127,31 @@ int main() {
     go(true, 200); f.result(*old, {200, "replied", "古い返答"}, t); CHECK(f.screen() == Screen::Countdown);
   });
 
-  test("起動後と毎日 10 時に点検する", [] {
-    Checker c(5, false); CHECK(!c.due({1000, 1, 600}, false)); CHECK(c.due({6000, 1, 540}, false)); CHECK(!c.due({7000, 1, 540}, false)); c.result(true, {8000, 1, 540});
-    CHECK(!c.due({9000, 1, 604}, false)); CHECK(!c.due({9000, 1, 606}, true)); CHECK(c.due({9000, 1, 606}, false)); c.result(true, {9500, 1, 606});
-    CHECK(!c.due({10'000'000, 1, 1200}, false)); CHECK(!c.due({10'000'000, 2, 604}, false)); CHECK(c.due({10'000'000, 2, 605}, false));
+  test("起動後と、その後 1 時間ごとに点検する。時計が合っていなくても行う", [] {
+    Checker c(false); CHECK(!c.due({1000}, false)); CHECK(!c.due({6000}, true)); CHECK(c.due({6000}, false)); CHECK(!c.due({7000}, false)); c.result(true, {8000});
+    CHECK(!c.due({8000 + 3'599'000}, false)); CHECK(c.due({8000 + 3'600'000}, false)); c.result(false, {3'700'000}); CHECK(!c.due({3'709'000}, false)); CHECK(c.due({3'710'000}, false));
   });
   test("4 回失敗したら 1 回だけ再起動し、それでもだめなら警報にする", [] {
-    Checker a(0, false); int64_t t = 6000; int tries = 0;
+    Checker a(false); int64_t t = 6000; int tries = 0;
     while (!a.wantsRestart() && tries < 20) { if (a.due({t, 1, 700}, false)) { ++tries; a.result(false, {t, 1, 700}); } t += 1000; }
     CHECK(tries == 4); CHECK(!a.failed());
-    Checker b(0, true); tries = 0; t = 6000;
+    Checker b(true); tries = 0; t = 6000;
     while (!b.failed() && tries < 20) { if (b.due({t, 1, 700}, false)) { ++tries; b.result(false, {t, 1, 700}); } t += 1000; }
     CHECK(tries == 4); CHECK(!b.wantsRestart());
     CHECK(!b.due({t + 200'000, 1, 700}, false)); CHECK(b.due({t + 300'000, 1, 700}, false)); b.result(true, {t + 300'000, 1, 700}); CHECK(!b.failed());
   });
-  test("警報は 9 時から 20 時に 30 分ごと、10 秒。通知の処理中は鳴らさない", [] {
-    Checker c(0, true); int64_t t = 6000;
+  test("警報は不通が 30 分続いてから、9 時から 20 時に 30 分ごと、10 秒。通知の処理中は鳴らさない", [] {
+    Checker c(true); int64_t t = 6000;
     while (!c.failed()) { if (c.due({t, 1, 700}, false)) c.result(false, {t, 1, 700}); t += 1000; }
+    CHECK(!c.alarm({t, 1, 600}, false)); CHECK(!c.alarm({t + 1'790'000, 1, 600}, false)); t += 1'800'000;
     CHECK(!c.alarm({t, 1, 539}, false)); CHECK(!c.alarm({t, 1, 1200}, false)); CHECK(!c.alarm({t, -1, -1}, false)); CHECK(!c.alarm({t, 1, 600}, true));
     CHECK(c.alarm({t, 1, 600}, false)); CHECK(c.alarm({t + 9900, 1, 600}, false)); CHECK(!c.alarm({t + 10'000, 1, 600}, false));
     CHECK(!c.alarm({t + 1'799'000, 1, 629}, false)); CHECK(c.alarm({t + 1'800'000, 1, 630}, false));
   });
   test("警報中の押下は音だけを止め、次の押下は緊急通知に渡す", [] {
-    Checker c(0, true); int64_t t = 6000;
+    Checker c(true); int64_t t = 6000;
     while (!c.failed()) { if (c.due({t, 1, 700}, false)) c.result(false, {t, 1, 700}); t += 1000; }
+    t += 1'800'000;
     CHECK(c.alarm({t, 1, 700}, false)); CHECK(!c.filter(true, {t, 1, 700})); CHECK(!c.alarm({t, 1, 700}, false)); CHECK(!c.filter(true, {t + 3000, 1, 700})); CHECK(!c.filter(false, {t + 3100, 1, 700}));
     CHECK(c.filter(true, {t + 4000, 1, 700})); CHECK(!c.alarm({t + 3'600'000, 1, 760}, false)); CHECK(c.alarm({t + 90'000'000, 2, 600}, false));
   });
