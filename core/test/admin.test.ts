@@ -176,10 +176,8 @@ describe("通知の操作", () => {
 });
 
 describe("アイコンの公開", () => {
-  it("ほかのサイトのリンク集に出せるように、アイコンだけはログインなしで返す", async () => {
-    const res = await call("/icon.png");
-    expect([res.status, res.headers.get("content-type")]).toEqual([200, "image/png"]);
-    await res.body?.cancel();
+  it("公開するアイコンは静的ファイルとして配り、Worker では扱わない。管理画面の中のファイルは守る", async () => {
+    expect((await call("/icon.png")).status).toBe(404); // Worker を通すと、鍵のない要求で無料枠が減る
     expect((await call("/admin/line-icon-green.png")).status).toBe(403);
   });
 });

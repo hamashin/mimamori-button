@@ -75,10 +75,11 @@ check_values() {
 }
 
 # 応答の番号が期待どおりになるまで待つ。DNS や証明書の反映に時間がかかることがある
+# x-mimamori-check は、Cloudflare の入口の規則 (docs/setup-core.md) を通すための印。秘密ではない
 expect_status() { # URL 正規表現
     local i code=""
     for ((i = 0; i < VERIFY_TRIES; i++)); do
-        code="$(curl -s -o /dev/null -m 10 -w '%{http_code}' "$1" || true)"
+        code="$(curl -s -o /dev/null -m 10 -H "x-mimamori-check: 1" -w '%{http_code}' "$1" || true)"
         [[ "$code" =~ $2 ]] && return 0
         [ "$VERIFY_WAIT" = 0 ] || sleep "$VERIFY_WAIT"
     done

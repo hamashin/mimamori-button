@@ -111,12 +111,6 @@ app.post("/v1/caller/calls/:id", async (c) => {
 
 app.route("/admin", admin);
 
-/** ポータルなどのリンク集に出すアイコン。管理画面の中のファイルのうち、これだけはログインなしで返す */
-app.get("/icon.png", async (c) => {
-  const res = await c.env.ASSETS.fetch(new URL("/admin/line-icon-green.png", c.req.url));
-  return new Response(res.body, res);
-});
-
 app.post("/line/webhook", bodyLimit({ maxSize: WEBHOOK_BODY_MAX }), async (c) => {
   const raw = await c.req.text();
   if (!(await verifySignature(raw, c.req.header("x-line-signature") ?? null, loadConfig(c.env).lineSecret))) {
