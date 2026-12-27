@@ -101,7 +101,7 @@ describe("再押下", () => {
     expect((await nudge(e)).status).toBe(429);
     await at(1.1);
     expect(ctx.http.pushes.map((c) => c.body.to).sort()).toEqual(PRIMARY);
-    expect(texts("P1")[0]).toContain("もう一度ボタンを押しました");
+    expect(texts("P1")[0]).toContain("もう一度押されました");
     await at(2.1);
     expect((await nudge(e)).status).toBe(202);
   });

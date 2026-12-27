@@ -22,7 +22,7 @@ describe("読み上げる通知", () => {
     await runUntil(ctx, T0);
     expect(await open(auth)).toEqual([{
       event_id: input.event_id, number: 1, state: "notified", drill: false,
-      speech: "緊急です。お母さんが21時14分にボタンを押しました。すぐに確認してください。", reply_speech: null,
+      speech: "緊急です。お母さんのボタンが21時14分に押されました。すぐに確認してください。", reply_speech: null,
     }]);
     await runUntil(ctx, T0 + 24 * 60 * MINUTE);
     expect((await open(auth)).map((e) => e.state)).toEqual(["notified"]); // 返答があるまで残り続ける

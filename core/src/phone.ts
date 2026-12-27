@@ -154,7 +154,7 @@ export class Phone {
     if (!phoneId && last) {
       const again = e.last_nudge_at !== null && e.last_nudge_at > last.created_at; // 終えた後に、もう一度ボタンが押された
       if (round % callRounds === 0 && !again) {
-        this.host.notice(`event:${e.id}:calls:${round}`, `【緊急】${e.call_name}の通知 #${e.number} について電話を ${callRounds} 巡かけましたが、LINE での返答がありません`);
+        this.host.notice(`event:${e.id}:calls:${round}`, `【緊急】「${e.call_name}」の通知 #${e.number} について電話を ${callRounds} 巡かけましたが、LINE での返答がありません`);
         return null;
       }
       if (this.now < last.ended_at! + pause) return null;

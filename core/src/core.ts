@@ -6,7 +6,7 @@ import { migrate } from "./migrations";
 import { jstDay, missingChecks, utcDay, type DeviceRow, checkState } from "./monitor";
 import { Phone, type CallerStatus, type CallJob, type CallReport } from "./phone";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
-import { closedMessage, dateTimeText, honorific, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind, asksStatus, statusText } from "./text";
+import { closedMessage, dateTimeText, quoted, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind, asksStatus, statusText } from "./text";
 import type { AgentEvent, BackupRow, BackupV1, CoreDeps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
@@ -35,7 +35,7 @@ export interface CreateEventInput { event_id: string; pressed_at: number | null;
 
 export interface CheckInput { firmware: string; rssi: number; battery: number | null }
 export interface CheckResult { ok: true; line_ok: boolean; server_time: string; press_sound: boolean }
-export interface AdminPatch { name?: string; call_name?: string; enabled?: boolean; press_sound?: boolean; monthly?: boolean; sim_due?: string | null }
+export interface AdminPatch { name?: string; enabled?: boolean; press_sound?: boolean; monthly?: boolean; sim_due?: string | null }
 export interface RouteInput { contact_id: string; tier: Tier }
 export type AdminResult = "ok" | "not_found" | "invalid" | "no_primary";
 export interface LineWebhookEvent {
@@ -43,6 +43,7 @@ export interface LineWebhookEvent {
 }
 
 type EventRow = {
+  // call_name は、通知を受けたときの端末の名前
   number: number; id: string; device_id: string; call_name: string; drill: number; pressed_at: number; time_estimated: number;
   received_at: number; state: EventState; step: number; next_step_at: number | null; last_nudge_at: number | null; ended_at: number | null;
 };
@@ -53,7 +54,7 @@ type NoticeRow = { id: number; dedup_key: string; text: string; attempts: number
 type Dest = { name: string; dest_enc: string; lost_at: number | null };
 
 const textOf = (e: EventRow): EventText =>
-  ({ number: e.number, callName: e.call_name, pressedAt: e.pressed_at, timeEstimated: !!e.time_estimated, drill: !!e.drill });
+  ({ number: e.number, device: e.call_name, pressedAt: e.pressed_at, timeEstimated: !!e.time_estimated, drill: !!e.drill });
 
 /** ISO 8601 の日本時間。例: 2026-12-26T21:14:00+09:00 */
 const isoJst = (at: number): string => `${new Date(at + 9 * HOUR).toISOString().slice(0, 19)}+09:00`;
@@ -127,7 +128,7 @@ export class Core extends DurableObject<Env> {
     const event = this.ctx.storage.transactionSync(() => {
       this.sql.exec(
         `INSERT INTO events(id, device_id, call_name, drill, pressed_at, time_estimated, received_at, state, next_step_at)
-         SELECT ?, id, call_name, ?, ?, ?, ?, 'sending', ? FROM devices WHERE id=?`,
+         SELECT ?, id, name, ?, ?, ?, ?, 'sending', ? FROM devices WHERE id=?`,
         input.event_id, input.drill ? 1 : 0, pressed.at, pressed.estimated ? 1 : 0, now, firstStepAt, deviceId);
       const row = this.eventRow(input.event_id)!;
       if (!this.enqueue(row, "first", "primary")) this.trouble(row, "この端末には有効な通知先がありません");
@@ -175,7 +176,7 @@ export class Core extends DurableObject<Env> {
         if (scope) this.enqueue(e, "renotify", scope);
         const next = nextStep(steps, step, e.received_at);
         this.sql.exec("UPDATE events SET step=?, next_step_at=? WHERE id=?", step, next?.at ?? null, e.id);
-        if (!next) this.insertNotice(`event:${e.id}:unanswered`, `【緊急】${e.call_name}の通知 #${e.number} (${dateTimeText(e.pressed_at)}) に、まだ誰からも返答がありません`);
+        if (!next) this.insertNotice(`event:${e.id}:unanswered`, `【緊急】${quoted(e.call_name)}の通知 #${e.number} (${dateTimeText(e.pressed_at)}) に、まだ誰からも返答がありません`);
       });
     });
   }
@@ -292,9 +293,9 @@ export class Core extends DurableObject<Env> {
     const [contact] = this.all<{ id: string }>("SELECT id FROM contacts WHERE dest_lookup=? AND enabled=1", lookup);
     if (!contact) return null;
     const now = this.deps.now();
-    return statusText(this.all<{ call_name: string; enabled: number; last_check_at: number | null }>(
-      "SELECT d.call_name, d.enabled, d.last_check_at FROM devices d JOIN routes r ON r.device_id=d.id WHERE r.contact_id=? ORDER BY d.created_at, d.id", contact.id)
-      .map((d) => ({ callName: d.call_name, state: checkState(d, now, this.config.checkDeadlineHour), lastCheckAt: d.last_check_at })));
+    return statusText(this.all<{ name: string; enabled: number; last_check_at: number | null }>(
+      "SELECT d.name, d.enabled, d.last_check_at FROM devices d JOIN routes r ON r.device_id=d.id WHERE r.contact_id=? ORDER BY d.created_at, d.id", contact.id)
+      .map((d) => ({ name: d.name, state: checkState(d, now, this.config.checkDeadlineHour), lastCheckAt: d.last_check_at })));
   }
 
   /** 返答を記録し、再通知を止める。応答すべき文があれば返す */
@@ -324,7 +325,7 @@ export class Core extends DurableObject<Env> {
       const message = shareMessage(textOf(e), replyText(name, reply.label));
       this.share(e.id, message, e.contact_id);
       // 返答元のトークには、通数に数えられない応答メッセージで流す
-      return `${message.text}\n${honorific(e.call_name)}の端末にも表示します`;
+      return `${message.text}\n${quoted(e.call_name)}にも表示します`;
     });
   }
 
@@ -461,9 +462,9 @@ export class Core extends DurableObject<Env> {
       now: isoJst(this.deps.now()),
       webhook_ok: (this.all<{ status: string }>("SELECT status FROM notices WHERE attempts > 0 AND status<>'cancelled' ORDER BY id DESC LIMIT 1")[0]?.status ?? "sent") === "sent",
       line: { used: (await this.ctx.storage.get<number>("quota_used")) ?? null, warn: this.config.lineQuotaWarn },
-      devices: this.all<{ id: string; name: string; call_name: string; enabled: number; press_sound: number; last_check_at: number | null; last_check_json: string | null }>(
-        "SELECT id, name, call_name, enabled, press_sound, last_check_at, last_check_json FROM devices ORDER BY created_at, id").map((d) => ({
-        id: d.id, name: d.name, call_name: d.call_name, enabled: !!d.enabled, press_sound: !!d.press_sound, last_check_at: iso(d.last_check_at),
+      devices: this.all<{ id: string; name: string; enabled: number; press_sound: number; last_check_at: number | null; last_check_json: string | null }>(
+        "SELECT id, name, enabled, press_sound, last_check_at, last_check_json FROM devices ORDER BY created_at, id").map((d) => ({
+        id: d.id, name: d.name, enabled: !!d.enabled, press_sound: !!d.press_sound, last_check_at: iso(d.last_check_at),
         last_check: d.last_check_json ? (JSON.parse(d.last_check_json) as CheckInput) : null,
         routes: routes.filter((r) => r.device_id === d.id).map(({ contact_id, tier }) => ({ contact_id, tier })),
         phones: this.phone.routesOf(d.id),
@@ -473,13 +474,13 @@ export class Core extends DurableObject<Env> {
       agents: this.all<{ id: string; name: string; enabled: number; last_seen_at: number | null }>("SELECT id, name, enabled, last_seen_at FROM agents ORDER BY created_at, id")
         .map((a) => ({ id: a.id, name: a.name, enabled: !!a.enabled, last_seen_at: iso(a.last_seen_at) })),
       events: this.all<EventRow>("SELECT * FROM events ORDER BY number DESC LIMIT ?", HISTORY_MAX)
-        .map((e) => ({ ...this.view(e), drill: !!e.drill, call_name: e.call_name, deliveries: deliveries(e.id), calls: this.phone.callsOf(e.id) })),
+        .map((e) => ({ ...this.view(e), drill: !!e.drill, device: e.call_name, deliveries: deliveries(e.id), calls: this.phone.callsOf(e.id) })),
     };
   }
 
-  async createDevice(name: string, callName: string): Promise<{ id: string; bearer: string }> {
+  async createDevice(name: string): Promise<{ id: string; bearer: string }> {
     const c = await issueCredential("dev");
-    this.sql.exec("INSERT INTO devices(id, name, call_name, salt, hash, created_at) VALUES (?, ?, ?, ?, ?, ?)", c.id, name, callName, c.salt, c.hash, this.deps.now());
+    this.sql.exec("INSERT INTO devices(id, name, call_name, salt, hash, created_at) VALUES (?, ?, ?, ?, ?, ?)", c.id, name, name, c.salt, c.hash, this.deps.now());
     return { id: c.id, bearer: c.bearer };
   }
 
@@ -585,7 +586,7 @@ export class Core extends DurableObject<Env> {
     const { checkDeadlineHour, agentSilentMinutes, retentionDays } = this.config;
     await this.reschedule(); // 後の処理が失敗しても、送信は必ず再開する
 
-    const devices = this.all<DeviceRow>("SELECT id, name, call_name, last_check_at, created_at FROM devices WHERE enabled=1");
+    const devices = this.all<DeviceRow>("SELECT id, name, last_check_at, created_at FROM devices WHERE enabled=1");
     for (const d of missingChecks(devices, now, checkDeadlineHour)) {
       this.insertNotice(`check-missing:${d.id}:${jstDay(now)}`, `「${d.name}」から今日の点検が届いていません。停電、回線、機器の電源を確かめてください`);
     }
@@ -637,7 +638,7 @@ export class Core extends DurableObject<Env> {
   /** 緊急の内容そのものを管理者へ流す。通知と連絡先の組ごとに 1 回だけ */
   private trouble(e: EventRow, reason: string, contactId = ""): void {
     this.insertNotice(`event:${e.id}:trouble:${contactId}`,
-      `${e.drill ? "【訓練】" : "【緊急】"}${e.call_name}がボタンを押しました ${dateTimeText(e.pressed_at)} #${e.number}\n${reason}`);
+      `${e.drill ? "【訓練】" : "【緊急】"}${quoted(e.call_name)}のボタンが押されました ${dateTimeText(e.pressed_at)} #${e.number}\n${reason}`);
   }
 
   private insertNotice(dedupKey: string, text: string): void {

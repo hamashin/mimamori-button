@@ -27,7 +27,7 @@ describe("受付と送信", () => {
     await settle();
     expect((await ctx.stub.getEvent(d.id, input.event_id))?.state).toBe("notified");
     expect(ctx.http.pushes.map((c) => c.body.to)).toEqual(["G1"]);
-    expect(ctx.http.pushes[0]!.body.messages[0].template.text).toBe("【緊急】お母さんがボタンを押しました\n12月26日(金) 21:13");
+    expect(ctx.http.pushes[0]!.body.messages[0].template.text).toBe("【緊急】「お母さん」のボタンが押されました\n12月26日(金) 21:13");
   });
 
   it("親用と義親用で宛先が混ざらない", async () => {
@@ -106,7 +106,7 @@ describe("送信の失敗", () => {
     expect(ctx.http.admin).toHaveLength(0);
     await runUntil(ctx, T0 + 2 * MINUTE);
     expect(ctx.http.admin).toHaveLength(1);
-    expect(ctx.http.admin[0]!.body.text).toContain("お母さんがボタンを押しました");
+    expect(ctx.http.admin[0]!.body.text).toContain("「お母さん」のボタンが押されました");
   });
 
   it("管理者への通知も失敗したら再試行する", async () => {

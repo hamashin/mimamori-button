@@ -3,10 +3,10 @@ import type { CheckState } from "./monitor";
 /** first=初回、renotify=再通知、nudge=もう一度押された、share=他の人の返答の知らせ */
 export type NoticeKind = "first" | "renotify" | "nudge" | "share";
 
-export interface EventText { number: number; callName: string; pressedAt: number; timeEstimated: boolean; drill: boolean }
+export interface EventText { number: number; device: string; pressedAt: number; timeEstimated: boolean; drill: boolean }
 
 const TIME_ZONE = "Asia/Tokyo";
-const CALL_NAME_MAX = 30; // 絵文字だけの呼び名でも、LINE のボタン付き通知の上限 160 文字に収まる長さ
+const NAME_MAX = 30; // 絵文字だけの名前でも、LINE のボタン付き通知の上限 160 文字に収まる長さ
 
 const dateFormat = new Intl.DateTimeFormat("ja-JP", { timeZone: TIME_ZONE, month: "numeric", day: "numeric", weekday: "short" });
 const timeFormat = new Intl.DateTimeFormat("ja-JP", { timeZone: TIME_ZONE, hour: "numeric", minute: "numeric", hourCycle: "h23" });
@@ -28,8 +28,11 @@ export function dateTimeText(at: number): string {
 
 function shorten(name: string): string {
   const chars = [...name];
-  return chars.length <= CALL_NAME_MAX ? name : `${chars.slice(0, CALL_NAME_MAX - 1).join("")}…`;
+  return chars.length <= NAME_MAX ? name : `${chars.slice(0, NAME_MAX - 1).join("")}…`;
 }
+
+/** 押したのが誰かは分からないので、人ではなく M5 の名前として示す */
+export const quoted = (device: string): string => `「${shorten(device)}」`;
 
 /** 敬称で終わっていない名前に「さん」を付ける */
 export function honorific(name: string): string {
@@ -38,8 +41,8 @@ export function honorific(name: string): string {
 
 export function lineMessage(e: EventText, kind: Exclude<NoticeKind, "share">, labels: string[]): object {
   const head = e.drill ? "【訓練】" : kind === "renotify" ? "【緊急・再通知】" : "【緊急】";
-  const action = kind === "nudge" ? "もう一度ボタンを押しました" : "ボタンを押しました";
-  const text = `${head}${shorten(e.callName)}が${action}\n${dateTimeText(e.pressedAt)}${e.timeEstimated ? " (受信時刻)" : ""}`;
+  const action = kind === "nudge" ? "もう一度押されました" : "押されました";
+  const text = `${head}${quoted(e.device)}のボタンが${action}\n${dateTimeText(e.pressedAt)}${e.timeEstimated ? " (受信時刻)" : ""}`;
   return {
     type: "template",
     altText: text,
@@ -57,16 +60,16 @@ export function replyText(name: string, label: string): string {
 }
 
 export function closedMessage(e: EventText): object {
-  return { type: "text", text: `${e.drill ? "【訓練】" : ""}${shorten(e.callName)}の通知 #${e.number} は対応済みになりました` };
+  return { type: "text", text: `${e.drill ? "【訓練】" : ""}${quoted(e.device)}の通知 #${e.number} は対応済みになりました` };
 }
 
 export function shareMessage(e: EventText, reply: string): { type: "text"; text: string } {
-  return { type: "text", text: `${e.drill ? "【訓練】" : ""}${reply}\n(${shorten(e.callName)}の通知 #${e.number})` };
+  return { type: "text", text: `${e.drill ? "【訓練】" : ""}${reply}\n(${quoted(e.device)}の通知 #${e.number})` };
 }
 
 export function speechText(e: EventText): string {
   const { hour, minute } = clock(e.pressedAt);
-  const pressed = `${shorten(e.callName)}が${hour}時${minute}分にボタンを押しました。`;
+  const pressed = `${shorten(e.device)}のボタンが${hour}時${minute}分に押されました。`;
   return e.drill ? `訓練です。${pressed}` : `緊急です。${pressed}すぐに確認してください。`;
 }
 
@@ -80,12 +83,12 @@ export function parseReply(text: string, labels: string[]): { label: string; num
 export const asksStatus = (text: string): boolean =>
   /^(?:端末の)?(?:接続)?(?:状態|状況)(?:は|を教えて|を?確認)?[？?]?$/.test(text.trim());
 
-export function statusText(devices: { callName: string; state: CheckState; lastCheckAt: number | null }[]): string {
+export function statusText(devices: { name: string; state: CheckState; lastCheckAt: number | null }[]): string {
   if (!devices.length) return "このトークに通知する端末はありません";
   const lines = devices.map((d) => {
     const last = d.lastCheckAt === null ? "" : ` (最後の点検 ${dateTimeText(d.lastCheckAt)})`;
     const state = { off: "停止中です。ボタンを押しても通知されません", never: "まだ点検がありません", ok: `正常${last}`, missing: `点検が届いていません${last}` }[d.state];
-    return `${honorific(shorten(d.callName))}の端末: ${state}`;
+    return `${quoted(d.name)}: ${state}`;
   });
   return [...lines, "点検は 1 日 1 回です。その後に切れた場合は、次の点検まで分かりません"].join("\n");
 }

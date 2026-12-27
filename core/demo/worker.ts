@@ -48,7 +48,7 @@ export default {
 
     if (url.pathname === "/demo/setup") {
       await say(`登録 ${(await admin("/enroll-codes", { name: "親族グループ" })).code}`);
-      const { id, bearer } = await admin("/devices", { name: "実家の居間", call_name: "お母さん" });
+      const { id, bearer } = await admin("/devices", { name: "実家の居間" });
       const { contacts } = await admin("/state");
       await admin(`/devices/${id}/routes`, [{ contact_id: contacts[0].id, tier: "primary" }], "PUT");
       const phones: string[] = [];
