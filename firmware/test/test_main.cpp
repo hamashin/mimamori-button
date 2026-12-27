@@ -57,6 +57,15 @@ int main() {
     CHECK(s.creates[0].event.pressedEpochMs == s.epoch + 100); CHECK(s.creates[0].elapsedMs >= 5000);
     s.run(600'000); CHECK(s.creates.size() == 1);
   });
+  test("音を鳴らさない設定なら、押しても、届いても、返答が来ても、つながらなくても無音で、画面と送信は変わらない", [] {
+    Sim s; s.flow.setSilent(true); s.tap(); s.run(8000);
+    CHECK(s.creates.size() == 1); CHECK(s.flow.screen() == Screen::Sent);
+    s.state = "replied"; s.text = "太郎さんが向かいます"; s.run(15'000);
+    CHECK(s.flow.screen() == Screen::Replied); CHECK(s.sounds.empty());
+    Sim down; down.flow.setSilent(true); down.createStatus = 0; down.tap(); down.run(90'000);
+    CHECK(down.flow.screen() == Screen::Unreachable); CHECK(down.sounds.empty());
+    Sim on; on.flow.setSilent(true); on.flow.setSilent(false); on.tap(); CHECK(!on.sounds.empty());
+  });
   test("連打しても取り消されず、1 件だけ送る", [] { Sim s; for (int i = 0; i < 30; ++i) s.tap(100); s.run(6000); CHECK(s.creates.size() == 1); });
   test("最初から押し続けても取り消されない", [] { Sim s; s.big = true; s.run(8000); CHECK(s.creates.size() == 1); });
   test("一度離してから 2 秒長押しすると取り消し、何も送らない", [] {

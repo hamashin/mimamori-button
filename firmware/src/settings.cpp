@@ -72,5 +72,8 @@ std::optional<mimamori::Event> Settings::pending() const {
   return e;
 }
 
+bool Settings::pressSound() const { return !read("press_sound").empty(); }
+void Settings::setPressSound(bool value) { if (value != pressSound()) write("press_sound", value ? "1" : ""); }
+
 bool Settings::restarted() const { return !read("restarted").empty(); }
 void Settings::setRestarted(bool value) { if (value != restarted()) write("restarted", value ? "1" : ""); }

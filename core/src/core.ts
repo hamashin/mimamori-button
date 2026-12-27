@@ -34,8 +34,8 @@ const TROUBLE_ATTEMPTS = 2; // この回数失敗したら管理者へ知らせ�
 export interface CreateEventInput { event_id: string; pressed_at: number | null; elapsed_ms: number | null; drill: boolean }
 
 export interface CheckInput { firmware: string; rssi: number; battery: number | null }
-export interface CheckResult { ok: true; line_ok: boolean; server_time: string }
-export interface AdminPatch { name?: string; call_name?: string; enabled?: boolean; monthly?: boolean; sim_due?: string | null }
+export interface CheckResult { ok: true; line_ok: boolean; server_time: string; press_sound: boolean }
+export interface AdminPatch { name?: string; call_name?: string; enabled?: boolean; press_sound?: boolean; monthly?: boolean; sim_due?: string | null }
 export interface RouteInput { contact_id: string; tier: Tier }
 export type AdminResult = "ok" | "not_found" | "invalid" | "no_primary";
 export interface LineWebhookEvent {
@@ -461,9 +461,9 @@ export class Core extends DurableObject<Env> {
       now: isoJst(this.deps.now()),
       webhook_ok: (this.all<{ status: string }>("SELECT status FROM notices WHERE attempts > 0 AND status<>'cancelled' ORDER BY id DESC LIMIT 1")[0]?.status ?? "sent") === "sent",
       line: { used: (await this.ctx.storage.get<number>("quota_used")) ?? null, warn: this.config.lineQuotaWarn },
-      devices: this.all<{ id: string; name: string; call_name: string; enabled: number; last_check_at: number | null; last_check_json: string | null }>(
-        "SELECT id, name, call_name, enabled, last_check_at, last_check_json FROM devices ORDER BY created_at, id").map((d) => ({
-        id: d.id, name: d.name, call_name: d.call_name, enabled: !!d.enabled, last_check_at: iso(d.last_check_at),
+      devices: this.all<{ id: string; name: string; call_name: string; enabled: number; press_sound: number; last_check_at: number | null; last_check_json: string | null }>(
+        "SELECT id, name, call_name, enabled, press_sound, last_check_at, last_check_json FROM devices ORDER BY created_at, id").map((d) => ({
+        id: d.id, name: d.name, call_name: d.call_name, enabled: !!d.enabled, press_sound: !!d.press_sound, last_check_at: iso(d.last_check_at),
         last_check: d.last_check_json ? (JSON.parse(d.last_check_json) as CheckInput) : null,
         routes: routes.filter((r) => r.device_id === d.id).map(({ contact_id, tier }) => ({ contact_id, tier })),
         phones: this.phone.routesOf(d.id),
@@ -569,14 +569,14 @@ export class Core extends DurableObject<Env> {
     const reachable = await Promise.all(primaries.map(async (c) => c.lost_at === null && (await this.destOf(c.dest_enc)) !== null));
     const lineOk = tokenOk && (!reachable.length || reachable.includes(true));
     const now = this.deps.now();
-    const d = this.sql.exec<DeviceRow>("SELECT * FROM devices WHERE id=?", deviceId).one();
+    const d = this.sql.exec<DeviceRow & { press_sound: number }>("SELECT * FROM devices WHERE id=?", deviceId).one();
     this.sql.exec("UPDATE devices SET last_check_at=?, last_check_json=? WHERE id=?", now, JSON.stringify(input), deviceId);
     const [missed] = this.all<{ dedup_key: string }>(
       "SELECT dedup_key FROM notices WHERE dedup_key LIKE ? AND created_at > ? ORDER BY id DESC LIMIT 1", `check-missing:${deviceId}:%`, d.last_check_at ?? 0);
     if (missed) this.insertNotice(`${missed.dedup_key}:back`, `「${d.name}」の点検が復旧しました`);
     if (!tokenOk) this.insertNotice(`line-token:${jstDay(now)}`, "LINE に接続できないか、アクセストークンが無効です。このままでは緊急通知が届かないおそれがあります");
     await this.reschedule();
-    return { ok: true, line_ok: lineOk, server_time: isoJst(now) };
+    return { ok: true, line_ok: lineOk, server_time: isoJst(now), press_sound: !!d.press_sound };
   }
 
   /** 5 分ごとの見回り。止まった送信を動かし直し、異常を管理者へ知らせ、古い履歴を消す */

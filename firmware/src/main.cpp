@@ -53,6 +53,7 @@ class App {
     configured_ = network.has_value();
     if (!configured_) return;
     net::begin(*network);
+    flow_.setSilent(!settings_.pressSound());
     flow_.boot(settings_.pending(), now());
   }
 
@@ -82,7 +83,11 @@ class App {
       sending_ = false;
       if (!r.isCheck) { flow_.result(r.request, r.reply, t); continue; }
       checker_.result(r.checkOk, clock);
-      if (r.checkOk) { checked_ = true; settings_.setRestarted(false); }
+      if (!r.checkOk) continue;
+      checked_ = true;
+      settings_.setRestarted(false);
+      settings_.setPressSound(r.pressSound);
+      flow_.setSilent(!r.pressSound);
     }
     if (!sending_) {
       if (const auto request = flow_.next(t)) sending_ = net::send(*request);

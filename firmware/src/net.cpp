@@ -62,7 +62,7 @@ std::string isoUtc(int64_t epochMs) {
 }
 
 net::Result perform(const Worker& w, const Job& job) {
-  net::Result result{job.isCheck, false, job.request, {}};
+  net::Result result{job.isCheck, false, job.request, {}, false};
   JsonDocument in, out;
   std::string body;
   if (job.isCheck) {
@@ -71,6 +71,7 @@ net::Result perform(const Worker& w, const Job& job) {
     if (job.info.battery >= 0) in["battery"] = job.info.battery; else in["battery"] = nullptr;
     serializeJson(in, body);
     result.checkOk = http(w, "/v1/checks", &body, out) == 200;
+    result.pressSound = out["press_sound"] | false;
     return result;
   }
   const auto& event = job.request.event;
