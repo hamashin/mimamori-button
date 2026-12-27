@@ -7,7 +7,7 @@ import { migrate } from "./migrations";
 import { jstDay, jstDayStart, missingChecks, utcDay, type DeviceRow, checkState } from "./monitor";
 import { Phone, type CallerStatus, type CallJob, type CallReport } from "./phone";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
-import { closedMessage, dateTimeText, followupMessage, stoppedMessage, hookText, quoted, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type AlertKind, type NoticeKind, asksStatus, statusText } from "./text";
+import { closedMessage, dateTimeText, followupMessage, stoppedMessage, hookText, quoted, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type AlertKind, type NoticeKind, asksHelp, asksStatus, helpText, statusText } from "./text";
 import type { AgentEvent, BackupRow, BackupV1, CoreDeps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
@@ -25,6 +25,7 @@ const NUDGE_INTERVAL = MINUTE;
 const NUDGE_FAST = 3;
 const NUDGE_SLOW_INTERVAL = 5 * MINUTE;
 const NAME_TIMEOUT = 3 * SECOND; // 返答を端末に早く出すため、名前の取得は長く待たない
+const HELP_WINDOW = 24 * 60 * MINUTE; // 番号のない返答に気づかせる期間
 const SEEN_INTERVAL = 5 * MINUTE; // ホームラボの生存を書き込む間隔
 const PURGE_BATCH = 100;
 const ANNOUNCE_WINDOW = 2 * MINUTE; // 返答の内容をホームラボに伝え続ける時間
@@ -45,7 +46,8 @@ export type AdminTable = "devices" | "agents" | "contacts" | "callers" | "phones
 export type DeleteResult = "ok" | "not_found" | "in_use";
 export type AdminResult = "ok" | "not_found" | "invalid" | "no_primary";
 export interface LineWebhookEvent {
-  type: string; webhookEventId: string; replyToken?: string; source?: LineSource; message?: { type: string; text?: string };
+  type: string; webhookEventId: string; replyToken?: string; source?: LineSource;
+  message?: { type: string; text?: string; mention?: { mentionees: { index: number; length: number; isSelf?: boolean }[] } };
 }
 
 type EventRow = {
@@ -323,15 +325,34 @@ export class Core extends DurableObject<Env> {
       const lookup = await lookupHash(dest, this.config.encryptionKey);
       if (ev.type === "leave" || ev.type === "unfollow") await this.contactLost(ev, lookup);
       if (ev.type === "join" || ev.type === "follow") this.sql.exec("UPDATE contacts SET lost_at=NULL WHERE dest_lookup=?", lookup);
-      const text = ev.type === "message" && ev.message?.type === "text" ? ev.message.text ?? "" : "";
+      const said = ev.type === "message" && ev.message?.type === "text" ? ev.message.text ?? "" : "";
+      const me = ev.message?.mention?.mentionees.find((m) => m.isSelf);
+      const text = me ? said.slice(0, me.index) + said.slice(me.index + me.length) : said;
       const enroll = /^登録\s*(\d{8})$/.exec(text.trim());
-      const reply = parseReply(text, [...this.config.replyLabels, this.config.doneLabel]);
+      const reply = parseReply(text, this.allLabels());
       const answer = enroll ? await this.enroll(enroll[1]!, ev.source, dest, lookup)
         : reply ? await this.recordReply(ev, ev.source, lookup, reply)
-        : asksStatus(text) ? this.deviceStatus(lookup) : null;
+        : asksStatus(text) ? this.deviceStatus(lookup)
+        : /^登録[\s\d]*$/.test(text.trim()) ? "「登録 12345678」のように、管理画面に出た 8 桁の番号を付けて送ってください"
+        : said ? this.help(lookup, text, ev.source.type === "user" || !!me) : null;
       if (answer && ev.replyToken) await this.line.reply(ev.replyToken, answer);
     }
     await this.reschedule();
+  }
+
+  private allLabels(): string[] {
+    return [...this.config.replyLabels, this.config.doneLabel];
+  }
+
+  /** 分からない文への案内。登録していない相手には返さない。グループでは雑談を邪魔しないよう、尋ねられたときと書き間違いにだけ返す */
+  private help(lookup: string, text: string, addressed: boolean): string | null {
+    const [contact] = this.all<{ id: string }>("SELECT id FROM contacts WHERE dest_lookup=? AND enabled=1", lookup);
+    if (!contact) return null;
+    // 番号のない返答は、届いたと思い込まれると危ないので、新しい通知がある間は受け付けていないことを伝える
+    if (this.allLabels().includes(text.trim()) && this.all(
+      "SELECT 1 FROM events e JOIN routes r ON r.device_id=e.device_id WHERE r.contact_id=? AND e.state<>'closed' AND e.received_at>? LIMIT 1",
+      contact.id, this.deps.now() - HELP_WINDOW).length) return `番号がないため、返答を受け付けていません\n\n${helpText(this.allLabels())}`;
+    return addressed || asksHelp(text) ? helpText(this.allLabels()) : null;
   }
 
   /** 尋ねた連絡先を通知先にしている端末だけの状態を答える。登録していない相手には答えない */
@@ -352,7 +373,10 @@ export class Core extends DurableObject<Env> {
        JOIN routes r ON r.device_id = e.device_id JOIN contacts c ON c.id = r.contact_id
        WHERE e.number=? AND c.dest_lookup=? AND c.enabled=1`, reply.number, lookup)[0];
     const before = find();
-    if (!before) return null;
+    if (!before) {
+      const help = this.help(lookup, "", true);
+      return help && `#${reply.number} の通知が見つからないため、返答を受け付けていません\n\n${help}`;
+    }
     if (before.state === "closed") return "この通知は終了しています";
     const name = source.type === "user" ? before.contact_name
       : (await new LineClient(this.config.lineToken, this.deps, NAME_TIMEOUT).memberName(source)) ?? "ご家族";
