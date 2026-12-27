@@ -26,33 +26,11 @@
 
 URL は https だけです。URL、ヘッダーの値、本文、署名の鍵は暗号化して保存し、後から画面には出しません。
 
-## 標準の内容
+## 受け取る側を作る
 
-`POST` で次の JSON を送ります。
+標準では、`POST` で JSON を送ります。項目、署名、応答、送り直しの決まりは [外部連携 API 仕様書](hooks-api.md) にあります。OpenAPI 3.1 の形が必要なら [hooks-openapi.json](hooks-openapi.json) を使ってください。
 
-```json
-{
-  "type": "pressed",
-  "event_id": "5f0c1c1e-0000-4000-8000-000000000000",
-  "number": 12,
-  "drill": false,
-  "pressed_at": "2026-12-26T21:14:00+09:00",
-  "time_estimated": false,
-  "occurred_at": "2026-12-26T21:14:05+09:00",
-  "text": "【緊急】「実家の居間」のボタンが押されました (12月26日(土) 21:14)",
-  "reply": null,
-  "device": { "id": "dev_xxxx", "name": "実家の居間" }
-}
-```
-
-| 項目 | 意味 |
-|---|---|
-| `type` | `pressed` 押された、`replied` 返答があった、`closed` 対応済みになった、`test` 管理画面からの試し |
-| `drill` | 訓練と試しでは `true`。**サイレンなどを動かす前に、必ず確かめてください** |
-| `time_estimated` | 押した時刻が分からず、受け付けた時刻で代用したとき `true` |
-| `reply` | 返答の内容 (「向かいます」など)。`replied` 以外は `null` |
-
-返答した人の名前は、標準の内容には入れません。訓練が 30 分で自動的に終わったときも `closed` を送ります。返答待ちの間にもう一度ボタンが押されても、`pressed` は最初の 1 回だけです。
+**訓練でも呼びます。** サイレンなどを動かす前に、必ず `drill` を確かめてください。
 
 ## 相手の API に合わせる
 
@@ -89,31 +67,6 @@ CF-Access-Client-Secret: 発行された Client Secret
 
 自宅の回線やトンネルが止まると、この連携だけが届きません。LINE の通知は Cloudflare から直接送るので影響を受けません。
 
-## 本物の知らせか確かめる
-
-次のヘッダーを付けます。
-
-| ヘッダー | 内容 |
-|---|---|
-| `X-Mimamori-Id` | 知らせごとの番号。送り直しても同じ |
-| `X-Mimamori-Timestamp` | 送った時刻 (UNIX 秒) |
-| `X-Mimamori-Signature` | `sha256=` に続けて、「時刻.本文」の HMAC-SHA256 (16 進数) |
-
-```python
-import hashlib, hmac, time
-
-def is_genuine(secret: str, headers, body: bytes) -> bool:
-    stamp = headers["X-Mimamori-Timestamp"]
-    expected = hmac.new(secret.encode(), stamp.encode() + b"." + body, hashlib.sha256).hexdigest()
-    fresh = abs(time.time() - int(stamp)) < 300
-    return fresh and hmac.compare_digest(f"sha256={expected}", headers["X-Mimamori-Signature"])
-```
-
-受け取ったら、すぐに 200 番台を返してください。応答が遅いと届かなかったとみなし、送り直します。同じ `X-Mimamori-Id` は 1 回だけ処理してください。
-
 ## 失敗したとき
 
-- 接続できない、応答がない、`408`・`429`・`5xx` のときは、間隔を空けながら約 10 分間送り直します。
-- そのほかの `4xx` と転送 (`3xx`) は、設定の誤りとみなして送り直しません。
-- 諦めたら管理者へ知らせます。結果は管理画面の「履歴」でも見られます。
-- 同じ通知の知らせは順番に送ります。「押された」が残っている間、「対応済み」は待ちます。
+約 10 分間送り直し、諦めたら管理者へ知らせます。URL や鍵の誤りと分かる応答では、送り直しません。結果は管理画面の「履歴」でも見られます。

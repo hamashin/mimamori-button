@@ -1,5 +1,6 @@
 import { runDurableObjectAlarm } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import openapi from "../../docs/hooks-openapi.json";
 import { parseTarget, render, sign, type HookInput, type HookVars } from "../src/hooks";
 import { eventInput, MINUTE, runUntil, seedHome, setupCore, sqlOf, T0, type Call, type Ctx } from "./helpers";
 
@@ -273,3 +274,40 @@ describe("本文の埋め込み", () => {
 
 it("署名は、手順書の Python の例と同じ値になる", async () =>
   expect(await sign("kagi", "1798287240", '{"t":"訓練"}')).toBe("36d3da6354a4be1ca5d56fffcddde7a1bfd8f80fe4a9b5f239d134c697a7e050"));
+
+describe("API 仕様書 (docs/hooks-openapi.json)", () => {
+  const schema = openapi.components.schemas.Notification;
+  const typeOf = (v: unknown) => (v === null ? "null" : Number.isInteger(v) ? "integer" : typeof v);
+  function matches(value: Record<string, unknown>, s: { required: string[]; properties: Record<string, any> }) {
+    expect(Object.keys(value).sort()).toEqual(Object.keys(s.properties).sort());
+    expect([...s.required].sort()).toEqual(Object.keys(s.properties).sort());
+    for (const [k, p] of Object.entries(s.properties)) {
+      expect([p.type].flat(), k).toContain(typeOf(value[k]));
+      if (p.enum) expect(p.enum).toContain(value[k]);
+      if (p.format === "date-time") expect(value[k]).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+09:00$/);
+      if (p.properties) matches(value[k] as Record<string, unknown>, p);
+    }
+  }
+
+  it("実際に送る 4 種類の本文とヘッダーが、仕様書と一致する", async () => {
+    const { device, hook } = await home();
+    const input = eventInput();
+    await ctx.stub.createEvent(device.id, input);
+    await runUntil(ctx, T0 + 1000);
+    await reply();
+    await runUntil(ctx, T0 + 2000);
+    await ctx.stub.closeEvent(input.event_id);
+    await runUntil(ctx, T0 + 3000);
+    await ctx.stub.testHook(hook.id);
+    expect(hookCalls().map((c) => c.body.type)).toEqual(schema.properties.type.enum);
+    for (const c of hookCalls()) {
+      matches(c.body, schema);
+      for (const p of openapi.webhooks.notification.post.parameters) {
+        const pattern = "pattern" in p.schema ? p.schema.pattern! : "^[0-9a-f-]{36}$";
+        expect(c.headers.get(p.name)).toMatch(new RegExp(pattern));
+      }
+    }
+  });
+
+  it("仕様書の見本も、仕様書の形に合う", () => matches(openapi.webhooks.notification.post.requestBody.content["application/json"].example, schema));
+});

@@ -46,7 +46,7 @@ flowchart LR
 | M5StickS3 のプログラム (`firmware/`) | ビルドとパソコンでの試験まで。実機は未確認 |
 | 自宅サーバーとの連携 (`agent/`、任意): 読み上げ、監視、バックアップ | 動作します |
 | 電話での呼び出し ([手順](docs/setup-phone.md)) | コア、管理画面、発信スマホのアプリは動作します。長時間の放置は未確認 |
-| 外部連携 ([手順](docs/setup-hooks.md)、任意): 押されたときなどに、好きな API を呼ぶ | 手元で動作を確認。本番の Cloudflare からは未確認 |
+| 外部連携 ([手順](docs/setup-hooks.md)、[API 仕様書](docs/hooks-api.md)、任意): 押されたときなどに、好きな API を呼ぶ | 手元で動作を確認。本番の Cloudflare からは未確認 |
 | SMS | 調査中です |
 
 ## 試す
