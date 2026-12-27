@@ -1,12 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
 import { configProblems, loadConfig, type Config } from "./config";
 import { decrypt, encrypt, issueCredential, lookupHash, parseBearer, verifyToken } from "./crypto";
+import { Hooks, type HookError, type HookInput, type HookPatch, type HookTarget, type HookType } from "./hooks";
 import { LineClient, type LineSource, type PushResult } from "./line";
 import { migrate } from "./migrations";
 import { jstDay, missingChecks, utcDay, type DeviceRow, checkState } from "./monitor";
 import { Phone, type CallerStatus, type CallJob, type CallReport } from "./phone";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
-import { closedMessage, dateTimeText, quoted, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind, asksStatus, statusText } from "./text";
+import { closedMessage, dateTimeText, hookText, quoted, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind, asksStatus, statusText } from "./text";
 import type { AgentEvent, BackupRow, BackupV1, CoreDeps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
@@ -25,7 +26,7 @@ const SEEN_INTERVAL = 5 * MINUTE; // ホームラボの生存を書き込む間�
 const PURGE_BATCH = 100;
 const ANNOUNCE_WINDOW = 2 * MINUTE; // 返答の内容をホームラボに伝え続ける時間
 /** 書き出す表。外部キーの親が先 */
-const BACKUP_TABLES = ["devices", "agents", "contacts", "routes", "events", "deliveries", "replies", "notices", "callers", "phones", "phone_routes", "calls"] as const;
+const BACKUP_TABLES = ["devices", "agents", "contacts", "routes", "events", "deliveries", "replies", "notices", "callers", "phones", "phone_routes", "calls", "hooks", "hook_routes", "hook_jobs"] as const;
 const HISTORY_MAX = 50;
 const ENROLL_LIFETIME = 10 * MINUTE;
 const ENROLL_FAILURES_MAX = 5;
@@ -64,6 +65,7 @@ export class Core extends DurableObject<Env> {
   deps: CoreDeps = { now: () => Date.now(), fetch: (input, init) => fetch(input, init), background: (work) => this.ctx.waitUntil(work) };
   private readonly sql: SqlStorage;
   private readonly phone: Phone;
+  private readonly hooks: Hooks;
   /** 登録番号を続けて間違えた送信元。再起動で消えてもよい */
   private readonly enrollFailures = new Map<string, { count: number; until: number }>();
 
@@ -74,6 +76,7 @@ export class Core extends DurableObject<Env> {
       sql: this.sql, storage: ctx.storage, deps: () => this.deps, config: () => this.config,
       notice: (key, text) => this.insertNotice(key, text), noticed: (key) => this.noticed(key),
     });
+    this.hooks = new Hooks({ sql: this.sql, storage: ctx.storage, deps: () => this.deps, config: () => this.config, notice: (key, text) => this.insertNotice(key, text) });
     void ctx.blockConcurrencyWhile(async () => { migrate(ctx.storage); });
   }
 
@@ -134,6 +137,7 @@ export class Core extends DurableObject<Env> {
       if (!this.enqueue(row, "first", "primary")) this.trouble(row, "この端末には有効な通知先がありません");
       return row;
     });
+    this.tellHooks(event, "pressed");
     await this.reschedule();
     this.deps.background(this.flush());
     return this.view(event);
@@ -168,6 +172,7 @@ export class Core extends DurableObject<Env> {
         if (e.drill) {
           this.sql.exec("UPDATE events SET state='closed', ended_at=?, next_step_at=NULL WHERE id=?", now, e.id);
           this.cancelPending(e.id);
+          this.tellHooks(e, "closed");
           return;
         }
         let step = e.step;
@@ -324,6 +329,7 @@ export class Core extends DurableObject<Env> {
       this.cancelPending(e.id);
       const message = shareMessage(textOf(e), replyText(name, reply.label));
       this.share(e.id, message, e.contact_id);
+      this.tellHooks(e, "replied", { name, label: reply.label });
       // 返答元のトークには、通数に数えられない応答メッセージで流す
       return `${message.text}\n${quoted(e.call_name)}にも表示します`;
     });
@@ -412,6 +418,7 @@ export class Core extends DurableObject<Env> {
     // 違う鍵で書き出した宛先は読めない。戻しても緊急通知が届かないので断る
     for (const c of b.tables.contacts!) if ((await this.destOf(String(c.dest_enc))) === null) return { ok: false, error: "wrong_key" };
     for (const p of b.tables.phones!) if (!(await this.phone.readable(String(p.number_enc)))) return { ok: false, error: "wrong_key" };
+    for (const h of b.tables.hooks!) if (!(await this.hooks.readable(String(h.config_enc)))) return { ok: false, error: "wrong_key" };
     const used = ["devices", "contacts", "events"].some((t) => this.all(`SELECT 1 AS x FROM ${t} LIMIT 1`).length > 0);
     if (used && !opts.replace) return { ok: false, error: "not_empty" };
 
@@ -423,6 +430,7 @@ export class Core extends DurableObject<Env> {
           this.sql.exec(`INSERT INTO ${t}(${keys.join(",")}) VALUES (${keys.map(() => "?").join(",")})`, ...Object.values(row));
         }
         this.sql.exec("UPDATE deliveries SET status='cancelled' WHERE status='pending'");
+        this.sql.exec("UPDATE hook_jobs SET status='cancelled' WHERE status='pending'");
         this.sql.exec("UPDATE calls SET status='cancelled', ended_at=? WHERE ended_at IS NULL", this.deps.now());
         this.sql.exec("UPDATE notices SET status='cancelled' WHERE status='pending'");
         this.sql.exec("UPDATE events SET next_step_at=NULL");
@@ -447,6 +455,37 @@ export class Core extends DurableObject<Env> {
     return proceed;
   }
 
+  // ---- 外部連携 ----
+
+  private tellHooks(e: EventRow, type: HookType, reply?: { name: string; label: string }): void {
+    this.hooks.enqueue({
+      type, event_id: e.id, number: e.number, device_id: e.device_id, device: e.call_name, drill: !!e.drill,
+      pressed_at: isoJst(e.pressed_at), time_estimated: !!e.time_estimated, occurred_at: isoJst(this.deps.now()),
+      text: hookText(textOf(e), type, reply?.label), reply: reply?.label ?? null, reply_name: reply?.name ?? null,
+    });
+  }
+
+  /** 外部の API を呼ぶ。必ず LINE の送信を終えてから、応答を待たせない場所で動かす */
+  private async runHooks(pause: number): Promise<void> {
+    let count = 0;
+    const ok = await this.runAll([async () => { count = await this.hooks.run(); }]);
+    // 送っていなければ予約を触らない。直前の処理が失敗したときの間隔も縮めない
+    if (count || !ok) await this.reschedule(ok ? pause : FAILURE_PAUSE);
+  }
+
+  async createHook(input: HookInput, ownHost: string): Promise<{ id: string; secret: string } | { error: HookError }> { return this.hooks.create(input, ownHost); }
+  async setHookTarget(id: string, target: Partial<HookTarget>, ownHost: string): Promise<"ok" | "not_found" | HookError> { return this.hooks.setTarget(id, target, ownHost); }
+  async patchHook(id: string, patch: HookPatch): Promise<AdminResult> { return this.hooks.patch(id, patch); }
+  async deleteHook(id: string): Promise<AdminResult> { return this.hooks.remove(id); }
+  async setHookRoutes(deviceId: string, ids: string[]): Promise<AdminResult> { return this.hooks.setRoutes(deviceId, ids); }
+  async testHook(id: string): Promise<{ ok: true } | { ok: false; error: string } | null> {
+    const now = isoJst(this.deps.now());
+    return this.hooks.test(id, {
+      type: "test", event_id: crypto.randomUUID(), number: 0, device_id: "test", device: "試し", drill: true, pressed_at: now, time_estimated: false,
+      occurred_at: now, text: "【訓練】見守りボタンからの試し送りです", reply: null, reply_name: null,
+    });
+  }
+
   // ---- 管理画面 ----
 
   async adminState() {
@@ -457,6 +496,7 @@ export class Core extends DurableObject<Env> {
        FROM deliveries d LEFT JOIN contacts c ON c.id = d.contact_id WHERE d.event_id=? ORDER BY d.id`, id);
     const { callers, phones, tests } = await this.phone.state();
     return {
+      hooks: await this.hooks.state(),
       callers: callers.map((c) => ({ ...c, last_seen_at: iso(c.last_seen_at) })), phones,
       phone_tests: tests.map((t) => ({ ...t, created_at: isoJst(t.created_at) })),
       now: isoJst(this.deps.now()),
@@ -467,14 +507,14 @@ export class Core extends DurableObject<Env> {
         id: d.id, name: d.name, enabled: !!d.enabled, press_sound: !!d.press_sound, last_check_at: iso(d.last_check_at),
         last_check: d.last_check_json ? (JSON.parse(d.last_check_json) as CheckInput) : null,
         routes: routes.filter((r) => r.device_id === d.id).map(({ contact_id, tier }) => ({ contact_id, tier })),
-        phones: this.phone.routesOf(d.id),
+        phones: this.phone.routesOf(d.id), hooks: this.hooks.routesOf(d.id),
       })),
       contacts: this.all<{ id: string; name: string; kind: string; enabled: number; lost_at: number | null }>("SELECT id, name, kind, enabled, lost_at FROM contacts ORDER BY created_at, id")
         .map(({ lost_at, ...c }) => ({ ...c, enabled: !!c.enabled, lost: lost_at !== null })),
       agents: this.all<{ id: string; name: string; enabled: number; last_seen_at: number | null }>("SELECT id, name, enabled, last_seen_at FROM agents ORDER BY created_at, id")
         .map((a) => ({ id: a.id, name: a.name, enabled: !!a.enabled, last_seen_at: iso(a.last_seen_at) })),
       events: this.all<EventRow>("SELECT * FROM events ORDER BY number DESC LIMIT ?", HISTORY_MAX)
-        .map((e) => ({ ...this.view(e), drill: !!e.drill, device: e.call_name, deliveries: deliveries(e.id), calls: this.phone.callsOf(e.id) })),
+        .map((e) => ({ ...this.view(e), drill: !!e.drill, device: e.call_name, deliveries: deliveries(e.id), calls: this.phone.callsOf(e.id), hooks: this.hooks.jobsOf(e.id) })),
     };
   }
 
@@ -555,6 +595,7 @@ export class Core extends DurableObject<Env> {
       this.sql.exec("UPDATE events SET state='closed', ended_at=COALESCE(ended_at, ?), next_step_at=NULL WHERE id=?", this.deps.now(), id);
       this.cancelPending(id);
       this.share(id, closedMessage(textOf(e)));
+      this.tellHooks(e, "closed");
     });
     await this.reschedule();
     return "ok";
@@ -599,10 +640,12 @@ export class Core extends DurableObject<Env> {
         this.insertNotice(`contact-key:${c.id}:${jstDay(now)}`, `「${c.name}」の宛先を読み取れないため、緊急通知が届きません。暗号鍵を元に戻すか、連絡先を登録し直してください`);
       }
     }
+    for (const name of await this.hooks.broken()) this.insertNotice(`hook-key:${name}:${jstDay(now)}`, `外部連携「${name}」の送り先を読み取れません。暗号鍵を元に戻すか、登録し直してください`);
     const wrong = configProblems(this.env);
     if (wrong.length) this.insertNotice(`config:${jstDay(now)}`, `設定に誤りがあるため、既定値で動いています: ${wrong.join(", ")}`);
     this.purge(now - retentionDays * 24 * HOUR);
-    await this.runAll([async () => this.phone.sweep(), async () => this.phone.purge(now - retentionDays * 24 * HOUR)]);
+    await this.runAll([async () => this.phone.sweep(), async () => this.phone.purge(now - retentionDays * 24 * HOUR),
+      async () => this.hooks.purge(now - retentionDays * 24 * HOUR)]);
     await this.checkQuota(now);
     await this.reschedule();
   }
@@ -695,7 +738,9 @@ export class Core extends DurableObject<Env> {
   /** 受け付けた直後に送る。アラームは同時に 1 つしか動かず、前の送信の応答待ちに巻き込まれるため */
   private async flush(): Promise<void> {
     const ok = await this.runAll(this.claimDue(this.deps.now()).map((d) => () => this.deliver(d)));
-    await this.reschedule(ok ? 0 : FAILURE_PAUSE);
+    const pause = ok ? 0 : FAILURE_PAUSE;
+    await this.reschedule(pause);
+    await this.runHooks(pause);
   }
 
   override async alarm(): Promise<void> {
@@ -707,7 +752,9 @@ export class Core extends DurableObject<Env> {
     } catch (e) {
       console.error("アラームの処理に失敗しました", e instanceof Error ? e.name : "不明");
     }
-    await this.reschedule(ok ? 0 : FAILURE_PAUSE);
+    const pause = ok ? 0 : FAILURE_PAUSE;
+    this.deps.background(this.runHooks(pause)); // アラームは同時に 1 つしか動かない。連携先が遅くても、次の再通知を待たせない
+    await this.reschedule(pause);
   }
 
   /** 送信待ち、再通知、管理者への通知のうち、最も早い時刻にアラームを合わせる */
@@ -717,8 +764,9 @@ export class Core extends DurableObject<Env> {
          SELECT MIN(next_attempt_at) AS at FROM deliveries WHERE status='pending'
          UNION ALL SELECT MIN(next_attempt_at) FROM notices WHERE status='pending'
          UNION ALL SELECT MIN(next_step_at) FROM events WHERE next_step_at IS NOT NULL)`).one();
-    if (at === null) await this.ctx.storage.deleteAlarm();
-    else await this.ctx.storage.setAlarm(Math.max(at, this.deps.now() + pause));
+    const times = [at, this.hooks.nextAt()].filter((t) => t !== null);
+    if (!times.length) await this.ctx.storage.deleteAlarm();
+    else await this.ctx.storage.setAlarm(Math.max(Math.min(...times), this.deps.now() + pause));
   }
 }
 

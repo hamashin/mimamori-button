@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { verifyAccess } from "./access";
 import { loadConfig } from "./config";
 import { coreStub, type AdminPatch, type AdminResult, type RouteInput } from "./core";
+import { parseEvents, type HookPatch } from "./hooks";
 import type { BackupV1, Env } from "./types";
 
 const NAME_MAX = 50;
@@ -99,6 +100,36 @@ admin.post("/api/events/:id/close", async (c) => respond(c, await coreStub(c.env
 
 admin.post("/api/test-notice", async (c) =>
   (await coreStub(c.env).testNotice()) ? c.json({ ok: true }) : c.json({ error: "webhook_failed" }, 502));
+
+admin.post("/api/hooks", async (c) => {
+  const b = await body(c);
+  const n = name(b.name);
+  if (!n) return invalid(c);
+  const r = await coreStub(c.env).createHook({ name: n, events: b.events, url: b.url, method: b.method, headers: b.headers, body: b.body }, new URL(c.req.url).hostname);
+  return "id" in r ? c.json(r, 201) : c.json(r, 400);
+});
+admin.patch("/api/hooks/:id", async (c) => {
+  const { events: rawEvents, ...rest } = await body(c);
+  const events = rawEvents === undefined ? undefined : parseEvents(rawEvents);
+  const patch = Object.keys(rest).length ? parsePatch(rest, ["name", "enabled"]) : {};
+  if (events === null || !patch || (!events && !Object.keys(patch).length)) return invalid(c);
+  return respond(c, await coreStub(c.env).patchHook(c.req.param("id"), { ...patch, ...(events && { events }) } as HookPatch));
+});
+admin.put("/api/hooks/:id/target", async (c) => {
+  const b = await body(c);
+  const r = await coreStub(c.env).setHookTarget(c.req.param("id"), { url: b.url, method: b.method, headers: b.headers, body: b.body }, new URL(c.req.url).hostname);
+  return r === "ok" ? c.json({ ok: true }) : c.json({ error: r }, r === "not_found" ? 404 : 400);
+});
+admin.delete("/api/hooks/:id", async (c) => respond(c, await coreStub(c.env).deleteHook(c.req.param("id"))));
+admin.post("/api/hooks/:id/test", async (c) => {
+  const r = await coreStub(c.env).testHook(c.req.param("id"));
+  if (!r) return c.json({ error: "not_found" }, 404);
+  return r.ok ? c.json({ ok: true }) : c.json({ error: "hook_failed", detail: r.error }, 502);
+});
+admin.put("/api/devices/:id/hooks", async (c) => {
+  const b = await body(c);
+  return Array.isArray(b) && b.every((id) => typeof id === "string") ? respond(c, await coreStub(c.env).setHookRoutes(c.req.param("id"), b)) : invalid(c);
+});
 
 admin.get("/api/backup", async (c) => c.json(await coreStub(c.env).exportBackup()));
 admin.post("/api/restore", async (c) => {

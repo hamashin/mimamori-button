@@ -26,6 +26,9 @@ const bindings = {
   CALLER_SILENT_MINUTES: "15",
   CALLER_BATTERY_WARN: "30",
   SIM_REMIND_DAYS: "14",
+  HOOK_MAX: "10",
+  HOOK_RETRY_MINUTES: "10",
+  HOOK_TIMEOUT_SECONDS: "10",
 };
 
 export default defineConfig({

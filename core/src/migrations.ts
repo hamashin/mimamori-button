@@ -39,6 +39,15 @@ CREATE INDEX calls_open ON calls(ended_at);
 CREATE INDEX calls_phone ON calls(phone_id, ended_at);
 `, `
 ALTER TABLE devices ADD COLUMN press_sound INTEGER NOT NULL DEFAULT 0;
+`, `
+CREATE TABLE hooks(id TEXT PRIMARY KEY, name TEXT NOT NULL, config_enc TEXT NOT NULL, events TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
+CREATE TABLE hook_routes(device_id TEXT NOT NULL REFERENCES devices(id), hook_id TEXT NOT NULL REFERENCES hooks(id), PRIMARY KEY(device_id, hook_id));
+CREATE TABLE hook_jobs(id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, event_id TEXT NOT NULL, hook_id TEXT NOT NULL,
+  type TEXT NOT NULL, vars TEXT NOT NULL, status TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER,
+  last_error TEXT, created_at INTEGER NOT NULL);
+CREATE INDEX hook_jobs_due ON hook_jobs(status, next_attempt_at);
+CREATE INDEX hook_jobs_event ON hook_jobs(event_id, hook_id);
 `];
 
 /** 未適用の版だけを順に適用し、適用後の版番号を返す。版ごとに取り消し可能なまとまりとして実行する */

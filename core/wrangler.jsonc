@@ -3,6 +3,8 @@
   "name": "mimamori-core",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-25",
+  // 同じドメインの外部連携も公開の入口から呼び、Access を必ず通す
+  "compatibility_flags": ["global_fetch_strictly_public"],
   "upload_source_maps": true,
   "workers_dev": false,
   "durable_objects": { "bindings": [{ "name": "CORE", "class_name": "Core" }] },

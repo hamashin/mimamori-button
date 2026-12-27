@@ -10,7 +10,9 @@ export const testEnv = env as unknown as Env;
 export const T0 = Date.parse("2036-12-26T21:14:00+09:00");
 export const MINUTE = 60_000;
 
-export interface Call { url: string; method: string; headers: Headers; body: any }
+export interface Call { url: string; method: string; headers: Headers; body: any; raw: string }
+
+const parseJson = (text: string): any => { try { return JSON.parse(text); } catch { return null; } };
 
 /** LINE と管理者用 Webhook の代役。通信は全部ここに記録する */
 export class FakeHttp {
@@ -20,7 +22,7 @@ export class FakeHttp {
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const req = new Request(input as RequestInfo, init);
     const text = await req.text();
-    const c = { url: req.url, method: req.method, headers: req.headers, body: text ? JSON.parse(text) : null };
+    const c = { url: req.url, method: req.method, headers: req.headers, body: parseJson(text), raw: text };
     this.calls.push(c);
     return (await this.handler(c)) ?? Response.json({});
   };

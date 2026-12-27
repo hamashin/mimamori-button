@@ -10,6 +10,9 @@ const fromB64Url = (s: string): Uint8Array<ArrayBuffer> =>
   Uint8Array.from(atob(s.replaceAll("-", "+").replaceAll("_", "/")), (ch) => ch.charCodeAt(0));
 const random = (n: number): Uint8Array<ArrayBuffer> => crypto.getRandomValues(new Uint8Array(n));
 
+/** 推測できない 43 文字の値 */
+export const randomToken = (): string => toB64Url(random(TOKEN_BYTES));
+
 async function saltedHash(token: string, salt: string): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(`${salt}:${token}`)));
 }
@@ -17,7 +20,7 @@ async function saltedHash(token: string, salt: string): Promise<Uint8Array<Array
 /** 端末、ホームラボ、発信スマホの鍵を作る。bearer は発行時に 1 回だけ見せ、保存するのは salt と hash だけ */
 export async function issueCredential(prefix: "dev" | "agt" | "cal"): Promise<{ id: string; bearer: string; salt: string; hash: string }> {
   const id = `${prefix}_${toB64Url(random(ID_BYTES))}`;
-  const token = toB64Url(random(TOKEN_BYTES));
+  const token = randomToken();
   const salt = toB64Url(random(SALT_BYTES));
   return { id, bearer: `${id}.${token}`, salt, hash: toB64Url(await saltedHash(token, salt)) };
 }
