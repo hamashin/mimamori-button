@@ -28,6 +28,25 @@
    - 対象: パスが `/v1/` で始まるもの
    - 条件: 同じ IP アドレスから 10 秒に 50 回を超えたら、10 秒間止める
    - 無料枠で作れるのは 1 件だけです。使用中なら、そのルールの条件に `or` で足せます。回数は同じ IP アドレスの合計で数えます。
+4. カスタムルールを 1 つ作り、鍵や署名のない要求を入口で止めます。止めた要求は Worker に届かず、受付数に入りません。
+   - Security → Security rules → Custom rules で、操作は「ブロック」にします。無料枠で作れるのは 5 件までです。
+   - 式はホスト名だけを変えて、そのまま貼ります。
+
+```text
+(http.host eq "mimamori.example.com" and not (
+  http.request.uri.path eq "/admin" or starts_with(http.request.uri.path, "/admin/") or
+  starts_with(http.request.uri.path, "/cdn-cgi/") or http.request.uri.path eq "/icon.png" or
+  (http.request.uri.path eq "/healthz" and any(http.request.headers["x-mimamori-check"][*] eq "1")) or
+  (http.request.uri.path eq "/line/webhook" and http.request.method eq "POST" and any(len(http.request.headers["x-line-signature"][*])[*] eq 44)) or
+  (starts_with(http.request.uri.path, "/v1/") and (
+    any(http.request.headers["authorization"][*] contains "Bearer dev_") or
+    any(http.request.headers["authorization"][*] contains "Bearer agt_") or
+    any(http.request.headers["authorization"][*] contains "Bearer cal_")))
+))
+```
+
+   - 作った後に、鍵なしの `/v1/checks` が 403 になること、`./install.sh core` の確認が通ること、LINE Developers の「検証」が成功すること、管理画面が開くことを確かめます。
+   - 見分けるのは鍵の形だけです。形をまねた要求はレート制限で抑えますが、多数の IP アドレスから続けて送られると防げません。受付数の知らせが続くときは、1 日の上限がない Workers の有料プラン (月 5 ドルから) に切り替えます。設定の変更だけで、プログラムはそのまま使えます。
 
 無料枠の受付数は、アカウント全体で 1 日 10 万回です。ほかの Worker を動かしている場合は、使用量に余裕があることを確かめてください。
 
@@ -71,4 +90,5 @@
 | 管理画面が 403 になる | `ACCESS_AUD` と `ACCESS_TEAM_DOMAIN`。Access の対象が `/admin` か |
 | 端末が「つながりません」になる | 管理画面の履歴。LINE の失敗の番号が 429 なら、月の上限か送りすぎ |
 | 配置の直後に「起動を確認できません」と出て、応答が 000 | DNS の反映待ち。`dig @1.1.1.1 ホスト名` で引けるなら、30 分ほど待って開き直す |
+| `/healthz` が 403 になる | カスタムルールで止めている。`curl -H 'x-mimamori-check: 1'` で確かめる |
 | `/healthz` が 500 になる | `.env` の値の形式。`RENOTIFY_SCHEDULE` は時刻の早い順に書く |

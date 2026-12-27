@@ -24,7 +24,7 @@ exit 0
 STUB
     cat > "$W/bin/curl" <<'STUB'
 #!/bin/sh
-case "$*" in *healthz*) echo "${STUB_HEALTH:-200}";; *) echo "${STUB_ADMIN:-302}";; esac
+case "$*" in *healthz*) echo "$*" > "$STUB_LOG/health.args"; echo "${STUB_HEALTH:-200}";; *) echo "${STUB_ADMIN:-302}";; esac
 STUB
     chmod +x "$W/bin/"*
 }
@@ -79,6 +79,8 @@ done
 
 setup; fill; run STUB_DEPLOY_EXIT=1
 ok "配置に失敗したら失敗で終わり、一時ファイルも残らない" '[ $RC -ne 0 ] && [ -z "$(ls -A "$W/tmp")" ]'
+setup; fill; run
+ok "起動の確認には、入口の規則を通る印を付ける" 'grep -qi "x-mimamori-check: 1" "$W/health.args"'
 setup; fill; run STUB_HEALTH=500
 ok "起動していなければ失敗で終わる" '[ $RC -ne 0 ] && grep -q healthz "$W/out.txt"'
 setup; fill; run STUB_ADMIN=200
