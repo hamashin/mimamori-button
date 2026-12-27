@@ -43,7 +43,7 @@ describe("管理画面の保護", () => {
 
   it("別のサイトからの変更は 403", async () => {
     for (const origin of ["https://evil.example.com", "null", ""]) {
-      expect((await admin("/devices", { name: "a", call_name: "b" }, "POST", { origin })).status).toBe(403);
+      expect((await admin("/devices", { name: "a" }, "POST", { origin })).status).toBe(403);
     }
     expect(await sqlOf(ctx.stub, "SELECT id FROM devices")).toHaveLength(0);
   });
@@ -51,12 +51,12 @@ describe("管理画面の保護", () => {
 
 describe("端末と連絡先", () => {
   it("端末の鍵は登録時だけ返り、そのまま使える。一覧には出ない", async () => {
-    const res = await admin("/devices", { name: "実家の居間", call_name: "お母さん" });
+    const res = await admin("/devices", { name: "実家の居間" });
     expect(res.status).toBe(201);
     const { id, bearer } = (await res.json()) as any;
     expect(await ctx.stub.authenticate(`Bearer ${bearer}`, "device")).toBe(id);
     const s = await state();
-    expect(s.devices[0]).toMatchObject({ id, name: "実家の居間", call_name: "お母さん", enabled: true, routes: [], last_check_at: null });
+    expect(s.devices[0]).toMatchObject({ id, name: "実家の居間", enabled: true, routes: [], last_check_at: null });
     expect(JSON.stringify(s)).not.toMatch(/salt|hash|dest/);
     expect(JSON.stringify(s)).not.toContain(bearer.split(".")[1]);
   });
@@ -87,12 +87,12 @@ describe("端末と連絡先", () => {
   it("名前と有効・無効を変える。無効にした端末は使えない", async () => {
     const d = await seedHome(ctx, ["G1"]);
     expect((await admin(`/devices/${d.id}`, { name: "寝室", enabled: false }, "PATCH")).status).toBe(200);
-    expect((await state()).devices[0]).toMatchObject({ name: "寝室", call_name: "お母さん", enabled: false });
+    expect((await state()).devices[0]).toMatchObject({ name: "寝室", enabled: false });
     expect(await ctx.stub.authenticate(d.auth, "device")).toBeNull();
   });
 
   it.each([
-    ["POST", "/devices", { name: "", call_name: "a" }], ["POST", "/devices", { name: "a" }], ["POST", "/agents", { name: "あ".repeat(51) }],
+    ["POST", "/devices", { name: "" }], ["POST", "/devices", { name: "a", call_name: "b" }], ["POST", "/agents", { name: "あ".repeat(51) }],
     ["PUT", "/devices/X/routes", [{ contact_id: "con_none", tier: "primary" }]], ["PUT", "/devices/X/routes", [{ contact_id: "con_G1", tier: "vip" }]],
     ["PUT", "/devices/X/routes", [{ contact_id: "con_G1", tier: "primary" }, { contact_id: "con_G1", tier: "backup" }]],
     ["PATCH", "/devices/X", { enabled: "no" }], ["PATCH", "/devices/X", {}], ["PATCH", "/devices/X", { salt: "x" }],
@@ -124,7 +124,7 @@ describe("通知の操作", () => {
     ctx.http.calls = [];
     await runUntil(ctx, T0 + 120 * MINUTE);
     // 通知を受け取った連絡先にだけ、対応済みになったことを 1 回知らせる
-    expect(ctx.http.calls.map((c) => [c.body.to, c.body.messages[0].text])).toEqual([["G1", "お母さんの通知 #1 は対応済みになりました"]]);
+    expect(ctx.http.calls.map((c) => [c.body.to, c.body.messages[0].text])).toEqual([["G1", "「お母さん」の通知 #1 は対応済みになりました"]]);
     expect((await ctx.stub.getEvent(d.id, input.event_id))?.state).toBe("closed");
   });
 
@@ -145,7 +145,7 @@ describe("通知の操作", () => {
     await runUntil(ctx, T0 + 1000);
     expect(ctx.http.pushes[0]!.body.messages[0].template.text).toMatch(/^【訓練】/);
     expect((await state()).events[0]).toMatchObject({
-      number: 1, drill: true, call_name: "お母さん", state: "notified",
+      number: 1, drill: true, device: "お母さん", state: "notified",
       deliveries: [{ contact: "G1", kind: "first", status: "accepted", error: null, attempts: 1 }],
     });
   });

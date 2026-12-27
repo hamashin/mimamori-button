@@ -40,7 +40,7 @@ function parsePatch(b: any, allowed: readonly string[]): AdminPatch | null {
   const keys = Object.keys(b);
   if (!keys.length || keys.some((k) => !allowed.includes(k))) return null;
   const patch: AdminPatch = {};
-  for (const k of ["name", "call_name"] as const) if (k in b) { const v = name(b[k]); if (!v) return null; patch[k] = v; }
+  if ("name" in b) { const v = name(b.name); if (!v) return null; patch.name = v; }
   if ("enabled" in b) { if (typeof b.enabled !== "boolean") return null; patch.enabled = b.enabled; }
   if ("press_sound" in b) { if (typeof b.press_sound !== "boolean") return null; patch.press_sound = b.press_sound; }
   if ("monthly" in b) { if (typeof b.monthly !== "boolean") return null; patch.monthly = b.monthly; }
@@ -52,8 +52,8 @@ admin.get("/api/state", async (c) => c.json(await coreStub(c.env).adminState()))
 
 admin.post("/api/devices", async (c) => {
   const b = await body(c);
-  const [n, callName] = [name(b.name), name(b.call_name)];
-  return n && callName ? c.json(await coreStub(c.env).createDevice(n, callName), 201) : invalid(c);
+  const n = Object.keys(b).every((k) => k === "name") ? name(b.name) : null;
+  return n ? c.json(await coreStub(c.env).createDevice(n), 201) : invalid(c);
 });
 admin.post("/api/agents", async (c) => {
   const n = name((await body(c)).name);
@@ -75,7 +75,7 @@ admin.put("/api/devices/:id/phones", async (c) => {
   const b = await body(c);
   return Array.isArray(b) && b.every((id) => typeof id === "string") ? respond(c, await coreStub(c.env).setPhoneRoutes(c.req.param("id"), b)) : invalid(c);
 });
-for (const [table, allowed] of [["devices", ["name", "call_name", "enabled", "press_sound"]], ["agents", ["name", "enabled"]], ["contacts", ["name", "enabled"]],
+for (const [table, allowed] of [["devices", ["name", "enabled", "press_sound"]], ["agents", ["name", "enabled"]], ["contacts", ["name", "enabled"]],
   ["callers", ["name", "enabled", "sim_due"]], ["phones", ["name", "enabled", "monthly"]]] as const) {
   admin.patch(`/api/${table}/:id`, async (c) => {
     const patch = parsePatch(await body(c), allowed);

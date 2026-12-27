@@ -50,8 +50,8 @@ describe("返答", () => {
     await say("確認しました #1", group("G1", "U1"), "W1"); // LINE の再送では繰り返さない
     await say("向かいます #1", group("G1", "U2"), "W2");
     expect(answers()).toEqual([
-      "太郎さんが確認しました\n(お母さんの通知 #1)\nお母さんの端末にも表示します",
-      "花子さんが向かいます\n(お母さんの通知 #1)\nお母さんの端末にも表示します",
+      "太郎さんが確認しました\n(「お母さん」の通知 #1)\n「お母さん」にも表示します",
+      "花子さんが向かいます\n(「お母さん」の通知 #1)\n「お母さん」にも表示します",
     ]);
     await at(1);
     expect(ctx.http.pushes).toHaveLength(0);
@@ -112,7 +112,7 @@ describe("返答", () => {
     ctx.http.calls = [];
     await say("向かいます #1", { type: "user", userId: "U1" });
     await at(1);
-    expect(ctx.http.pushes.map((c) => [c.body.to, c.body.messages[0].text])).toEqual([["U2", "太郎さんが向かいます\n(お母さんの通知 #1)"]]);
+    expect(ctx.http.pushes.map((c) => [c.body.to, c.body.messages[0].text])).toEqual([["U2", "太郎さんが向かいます\n(「お母さん」の通知 #1)"]]);
   });
 
   it("LINE が不調で未送信の分は、返答があれば送らない", async () => {
@@ -150,7 +150,7 @@ describe("端末の状態を尋ねる", () => {
     const d = await seedHome(ctx, ["G1"]);
     await checked(d.id, T0 - 60 * MINUTE);
     await say(text, group("G1"));
-    expect(answers()).toEqual([`お母さんの端末: 正常 (最後の点検 12月26日(金) 20:14)${NOTE}`]);
+    expect(answers()).toEqual([`「お母さん」: 正常 (最後の点検 12月26日(金) 20:14)${NOTE}`]);
     expect(ctx.http.pushes).toHaveLength(0);
   });
 
@@ -163,9 +163,9 @@ describe("端末の状態を尋ねる", () => {
     await sqlOf(ctx.stub, "UPDATE devices SET enabled=0 WHERE id=?", off.id);
     await say("状態", group("G1"));
     expect(answers()[0]!.split("\n").slice(0, 3).sort()).toEqual([
-      "父さんの端末: 点検が届いていません (最後の点検 12月25日(木) 21:14)",
-      "母さんの端末: まだ点検がありません",
-      "祖母さんの端末: 停止中です。ボタンを押しても通知されません",
+      "「父」: 点検が届いていません (最後の点検 12月25日(木) 21:14)",
+      "「母」: まだ点検がありません",
+      "「祖母」: 停止中です。ボタンを押しても通知されません",
     ].sort());
   });
 
@@ -176,7 +176,7 @@ describe("端末の状態を尋ねる", () => {
     await say("状態", group("G1"));
     ctx.clock.now = Date.parse("2036-12-27T11:00:00+09:00");
     await say("状態", group("G1"));
-    expect(answers().map((a) => /端末: (\S+)/.exec(a)![1])).toEqual(["正常", "点検が届いていません"]);
+    expect(answers().map((a) => /」: (\S+)/.exec(a)![1])).toEqual(["正常", "点検が届いていません"]);
   });
 
   it("別の家の端末は見せず、登録していない相手には応答しない", async () => {

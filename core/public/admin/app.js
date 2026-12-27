@@ -66,14 +66,13 @@ const showKey = (title, bearer) => ({
 });
 
 function editDialog(kind, item) {
-  const name = field("名前", item.name);
-  const call = kind === "devices" ? field("通知に出す呼び名", item.call_name) : null;
+  const name = field(kind === "devices" ? "M5 の名前 (通知に出ます)" : "名前", item.name);
   const enabled = check("使う", item.enabled);
   const sound = kind === "devices" ? check("ボタンを押したときと、返答が来たときに音を鳴らす", item.press_sound) : null;
   const note = sound && h("p", { className: "sub" }, "強盗などのときに気づかれないように、最初は鳴らさない設定です。変えた内容は、次の毎日の点検か、M5 の電源を入れ直したときに反映されます。通信できないときの昼間の警報は、この設定に関わらず鳴ります。");
   openDialog({
-    title: `「${item.name}」の変更`, body: [name.el, call?.el, sound?.el, note, enabled.el].filter(Boolean), ok: "保存",
-    onOk: () => api(`/${kind}/${item.id}`, "PATCH", { name: name.input.value, ...(call && { call_name: call.input.value, press_sound: sound.input.checked }), enabled: enabled.input.checked }).then(() => null),
+    title: `「${item.name}」の変更`, body: [name.el, sound?.el, note, enabled.el].filter(Boolean), ok: "保存",
+    onOk: () => api(`/${kind}/${item.id}`, "PATCH", { name: name.input.value, ...(sound && { press_sound: sound.input.checked }), enabled: enabled.input.checked }).then(() => null),
   });
 }
 
@@ -145,17 +144,17 @@ function drillDialog(device) {
 function closeDialog(event) {
   openDialog({
     title: "対応済みにする", ok: "対応済みにする",
-    body: [h("p", {}, `${event.call_name}の通知 #${event.number} を終わらせ、再通知と読み上げを止めます。通知を受け取った人にも、対応済みになったことを知らせます。本人の無事を確かめてから押してください。`)],
+    body: [h("p", {}, `「${event.device}」の通知 #${event.number} を終わらせ、再通知と読み上げを止めます。通知を受け取った人にも、対応済みになったことを知らせます。本人の無事を確かめてから押してください。`)],
     onOk: () => api(`/events/${event.event_id}/close`, "POST", {}).then(() => null),
   });
 }
 
 const ACTIONS = {
   "add-device"() {
-    const [name, call] = [field("名前", "", "実家の居間"), field("通知に出す呼び名", "", "お母さん")];
+    const name = field("M5 の名前", "", "実家の居間");
     openDialog({
-      title: "端末を追加", body: [name.el, call.el], ok: "追加",
-      onOk: async () => showKey("端末の鍵", (await api("/devices", "POST", { name: name.input.value, call_name: call.input.value })).bearer),
+      title: "端末を追加", body: [name.el, h("p", { className: "sub" }, "通知に「実家の居間」のボタンが押されました、のように出ます。誰が押したかは分からないので、置く場所や家の名前がおすすめです。後から変えられます。")], ok: "追加",
+      onOk: async () => showKey("端末の鍵", (await api("/devices", "POST", { name: name.input.value })).bearer),
     });
   },
   "add-agent"() {
@@ -233,7 +232,7 @@ function render(s) {
   $("summary").className = waiting.length || bad.length ? "bad" : "";
 
   $("open").hidden = !waiting.length;
-  $("open").replaceChildren(...waiting.map((e) => h("article", {}, h("h2", {}, `${e.call_name}がボタンを押しました`),
+  $("open").replaceChildren(...waiting.map((e) => h("article", {}, h("h2", {}, `「${e.device}」のボタンが押されました`),
     h("p", {}, `${when(e.pressed_at)}  #${e.number}  ${STATES[e.state]}`), h("p", { className: "actions" }, button("対応済みにする", () => closeDialog(e), "alarm")))));
 
   $("now").replaceChildren(
@@ -245,7 +244,7 @@ function render(s) {
   const phoneNames = new Map(s.phones.map((p) => [p.id, p.name]));
   const tier = (d, t) => d.routes.filter((r) => r.tier === t).map((r) => names.get(r.contact_id)).join("、") || "なし";
   $("devices").replaceChildren(...(s.devices.length ? s.devices.map((d) => h("li", { className: d.enabled ? "" : "off" },
-    h("div", {}, h("p", {}, h("strong", {}, d.name), ` (${d.call_name})`),
+    h("div", {}, h("p", {}, h("strong", {}, d.name)),
       h("p", { className: "sub" }, `主な連絡先: ${tier(d, "primary")} / 予備: ${tier(d, "backup")}`),
       d.phones.length > 0 && h("p", { className: "sub" }, `電話の順番: ${d.phones.map((id) => phoneNames.get(id)).join(" → ")}`),
       h("p", { className: "sub" }, `最後の点検: ${when(d.last_check_at)}${d.last_check ? `、電波 ${d.last_check.rssi} dBm、版 ${d.last_check.firmware}` : ""}`),
@@ -274,7 +273,7 @@ function render(s) {
     h("div", { className: "actions" }, button("変更", () => editDialog("agents", a))))) : [empty("つながっているホームラボはありません。なくても LINE の通知は動きます。")]));
 
   $("history").replaceChildren(...(s.events.length ? s.events.map((e) => h("li", {},
-    h("div", {}, h("p", {}, e.drill && h("span", { className: "drill" }, "訓練 "), h("strong", {}, `#${e.number} ${e.call_name}`), `  ${when(e.pressed_at)}`),
+    h("div", {}, h("p", {}, e.drill && h("span", { className: "drill" }, "訓練 "), h("strong", {}, `#${e.number} ${e.device}`), `  ${when(e.pressed_at)}`),
       ...e.replies.map((r) => h("p", {}, `${when(r.at)}  ${r.text}`)),
       h("p", { className: "sub" }, e.deliveries.map((d) => `${d.contact}: ${KINDS[d.kind]} ${RESULTS[d.status]}${d.error ? ` (${d.error})` : ""}`).join("、") || "送信なし"),
       e.calls.length > 0 && h("p", { className: "sub" }, `電話: ${e.calls.map((c) => `${c.phone} ${CALLS[c.status]}`).join("、")}`)),

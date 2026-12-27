@@ -10,7 +10,7 @@ export const utcDay = (at: number): string => new Date(at).toISOString().slice(0
 /** その時刻を含む日の、日本時間の 0 時 */
 export const jstDayStart = (at: number): number => Math.floor((at + JST) / DAY) * DAY - JST;
 
-export type DeviceRow = { id: string; call_name: string; name: string; last_check_at: number | null; created_at: number };
+export type DeviceRow = { id: string; name: string; last_check_at: number | null; created_at: number };
 
 export type CheckState = "off" | "never" | "ok" | "missing";
 
