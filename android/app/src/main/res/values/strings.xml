@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">見守り 発信</string>
+    <string name="channel">発信の待機</string>
+    <string name="dial_title">電話をかける</string>
+    <string name="dial_hint">電話番号</string>
+    <string name="dial_call">かける</string>
+    <string name="dial_failed">電話をかけられません。標準の電話アプリの設定と SIM を確かめてください</string>
+    <string name="hang_up">電話を切る</string>
+    <string name="state_waiting">つながっています</string>
+    <string name="state_calling">電話をかけています</string>
+    <string name="state_manual">手動の通話中のため、自動の発信を休んでいます</string>
+    <string name="state_offline">コアにつながりません</string>
+    <string name="state_bad_key">鍵が違うか、使わない設定になっています</string>
+    <string name="state_no_setup">コアの場所と鍵が未設定です</string>
+    <string name="state_not_ready">準備が終わっていません</string>
+    <string name="state_starting">始めています</string>
+    <string name="last_ok">最後の確認  %1$s</string>
+    <string name="never">まだありません</string>
+    <string name="battery">電池  %1$d%%  (%2$s)</string>
+    <string name="charging">充電中</string>
+    <string name="not_charging">充電していない</string>
+    <string name="signal">電波  %1$s</string>
+    <string name="in_service">圏内</string>
+    <string name="no_service">圏外</string>
+    <string name="prepare_dialer">標準の電話アプリにする</string>
+    <string name="prepare_permission">電話の権限を許可する</string>
+    <string name="prepare_battery">電池の最適化から外す</string>
+    <string name="setup_title">コアにつなぐ設定</string>
+    <string name="setup_host">コアのホスト名</string>
+    <string name="setup_key">発信スマホの鍵 (cal_ で始まる)</string>
+    <string name="setup_save">保存する</string>
+    <string name="setup_saved">保存しました</string>
+    <string name="setup_invalid">ホスト名か鍵の形が違います</string>
+</resources>

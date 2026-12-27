@@ -121,4 +121,38 @@ ok "連携: 動いていなければ失敗で終わる" '[ $RC -ne 0 ]'
 setup_agent; run
 ok "連携の鍵をコアに渡さない" '[ $RC -eq 0 ] && ! grep -qE "AGENT_(BEARER|SAY|POLL|BACKUP|TIMEOUT)" "$W/secrets.json"'
 ok "コアが使う項目は、AGENT_ で始まっていても渡す" 'grep -q "\"AGENT_SILENT_MINUTES\":\"15\"" "$W/secrets.json"'
+
+# ---- ./install.sh android ----
+CAL="cal_abcdefghijkl.caller-secret$(printf 'x%.0s' {1..30})"
+setup_android() {
+    setup; mkdir -p "$W/android" "$W/sdk/licenses"
+    printf '#!/bin/sh\necho "$*" > "$STUB_LOG/gradle.args"\nexit "${STUB_BUILD:-0}"\n' > "$W/android/gradlew"
+    cat > "$W/bin/adb" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$STUB_LOG/adb.log"
+case "$*" in
+    get-state) echo "${STUB_STATE:-device}";;
+    *getprop*) echo "${STUB_API:-31}";;
+    *"content write"*) cat > "$STUB_LOG/setup.json";;
+    *"content query"*) echo "Row: 0 setup=1, ready=1, condition=${STUB_CONDITION:-WAITING}";;
+esac
+STUB
+    chmod +x "$W/android/gradlew" "$W/bin/adb"
+}
+run_android() { local input="$1" mode="$2"; shift 2; (cd "$W" && printf "$input" | env PATH="$W/bin:$PATH" STUB_LOG="$W" ANDROID_HOME="$W/sdk" VERIFY_TRIES=2 VERIFY_WAIT=0 "$@" ./install.sh android $mode > "$W/out.txt" 2>&1); RC=$?; }
+
+setup_android; run_android "mimamori.example.com\n$CAL\n" ""
+ok "発信スマホ: 試験とビルドをしてから入れ、権限を付ける" '[ $RC -eq 0 ] && grep -q "testDebugUnitTest assembleRelease" "$W/gradle.args" && grep -q "install -r" "$W/adb.log" && grep -q "role.DIALER" "$W/adb.log" && grep -q "whitelist" "$W/adb.log"'
+ok "発信スマホ: 鍵を標準入力だけで渡し、引数にも画面にも出さない" 'grep -qF "\"bearer\":\"$CAL\"" "$W/setup.json" && ! grep -qF caller-secret "$W/adb.log" && ! grep -qF caller-secret "$W/out.txt"'
+ok "発信スマホ: .env を作らない" '[ ! -e "$W/.env" ]'
+setup_android; run_android "\n" setup
+ok "発信スマホ: 設定だけなら作り直さず、空なら前の設定を残す" '[ $RC -eq 0 ] && [ ! -e "$W/gradle.args" ] && [ ! -e "$W/setup.json" ] && ! grep -q "install -r" "$W/adb.log"'
+setup_android; run_android "mimamori.example.com\ndev_wrong.key\n" setup
+ok "発信スマホ: 違う種類の鍵は渡さない" '[ $RC -ne 0 ] && [ ! -e "$W/setup.json" ]'
+setup_android; run_android "\n" "" STUB_STATE=unauthorized
+ok "発信スマホ: つながっていなければ、入れる前に止まる" '[ $RC -ne 0 ] && ! grep -q "install -r" "$W/adb.log"'
+setup_android; run_android "\n" "" STUB_BUILD=1
+ok "発信スマホ: 試験やビルドに失敗したら入れない" '[ $RC -ne 0 ] && [ ! -e "$W/adb.log" ]'
+setup_android; run_android "\n" setup STUB_CONDITION=BAD_KEY
+ok "発信スマホ: コアにつながらなければ、理由を示して失敗で終わる" '[ $RC -ne 0 ] && grep -q BAD_KEY "$W/out.txt"'
 exit $FAILED
