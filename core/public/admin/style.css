@@ -49,8 +49,11 @@ dialog::backdrop { background: rgb(0 0 0 / .45); }
 #dialog-error { color: var(--alarm); margin: 0 0 .5rem; }
 label { display: grid; gap: .25rem; }
 label.check { display: flex; align-items: center; gap: .5rem; min-height: 44px; }
-input, select { font: inherit; padding: .5rem; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; max-width: 100%; }
+input, select, textarea { font: inherit; padding: .5rem; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; max-width: 100%; }
 select { background: var(--bg); }
+textarea { font: .9rem/1.6 ui-monospace, Menlo, monospace; resize: vertical; }
+fieldset { border: 0; margin: 0; padding: 0; }
+legend { padding: 0; }
 .route { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 1rem; }
 code { display: block; font: 1rem/1.6 ui-monospace, Menlo, monospace; padding: .75rem; border: 1px dashed var(--line); border-radius: 6px; user-select: all; }
 code.big { font-size: 1.6rem; text-align: center; }

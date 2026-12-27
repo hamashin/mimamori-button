@@ -14,6 +14,12 @@ const ERRORS = {
   not_empty: "すでにデータがあります。置き換える場合は、下の項目に印を付けてください。", not_found: "見つかりません。画面を読み直してください。",
   wrong_key: "書き出したときと暗号鍵が違うため、戻せません。元の ENCRYPTION_KEY を設定してから、もう一度お試しください。",
   bad_number: "この番号には電話をかけられません。0 から始まる固定電話か携帯電話の番号を入れてください。", duplicate: "この番号は登録済みです。",
+  bad_url: "URL を確かめてください。https:// で始まり、このシステム自身ではない URL を入れてください。",
+  private_url: "このアドレスには Cloudflare から届きません。家の中の機器は、Cloudflare Tunnel などで公開した名前を入れてください。",
+  bad_header: "ヘッダーを確かめてください。1 行に 1 つ、「名前: 値」の形で 10 個まで、半角で書きます。",
+  bad_body: "本文を確かめてください。JSON として正しいこと、使える項目だけを {{ }} で囲んでいること、4,000 文字以内であることが必要です。",
+  too_many: "登録できる数の上限です。使っていない連携先を消すか、.env の HOOK_MAX を増やしてください。",
+  hook_failed: "届けられませんでした。",
   webhook_failed: "届けられませんでした。.env の ADMIN_WEBHOOK_URL を確かめてください。",
 };
 async function api(path, method = "GET", body) {
@@ -21,7 +27,7 @@ async function api(path, method = "GET", body) {
     method, headers: body === undefined ? {} : { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(ERRORS[data.error] ?? "処理できませんでした。画面を読み直してください。");
+  if (!res.ok) throw new Error((ERRORS[data.error] ?? "処理できませんでした。画面を読み直してください。") + (data.detail ? ` (${data.detail})` : ""));
   return data;
 }
 
@@ -32,6 +38,8 @@ const STATES = { sending: "送信中", notified: "返答待ち", replied: "返�
 const KINDS = { first: "初回", renotify: "再通知", nudge: "再押下", share: "返答の知らせ" };
 const RESULTS = { accepted: "送信済み", pending: "送信待ち", failed: "失敗", cancelled: "取り消し" };
 const CALLS = { queued: "待機中", assigned: "かける直前", dialing: "呼び出し中", answered: "通話中", done: "出た", no_answer: "出なかった", failed: "失敗", cancelled: "中止" };
+const HOOK_EVENTS = { pressed: "ボタンが押された", replied: "返答があった", closed: "対応済みになった" };
+const HOOK_RESULTS = { sent: "送信済み", pending: "送信待ち", failed: "失敗", cancelled: "取り消し" };
 const isOpen = (e) => e.state === "sending" || e.state === "notified";
 
 /** 入力の窓を開く。onOk が値を返したら、その内容を続けて表示する */
@@ -133,6 +141,73 @@ function routesDialog(device, contacts) {
   });
 }
 
+function hookRoutesDialog(device, hooks) {
+  const rows = hooks.filter((x) => x.enabled || device.hooks.includes(x.id)).map((x) => ({ id: x.id, ...check(x.name, device.hooks.includes(x.id)) }));
+  openDialog({
+    title: `「${device.name}」の外部連携`, ok: rows.length ? "保存" : null,
+    body: rows.length ? [h("p", { className: "sub" }, "この端末の通知で呼ぶ連携先を選びます。"), ...rows.map((r) => r.el)] : [h("p", {}, "先に「外部連携」で連携先を追加してください。")],
+    onOk: () => api(`/devices/${device.id}/hooks`, "PUT", rows.filter((r) => r.input.checked).map((r) => r.id)).then(() => null),
+  });
+}
+
+const eventChecks = (selected) => {
+  const rows = Object.entries(HOOK_EVENTS).map(([type, text]) => ({ type, ...check(text, selected.includes(type)) }));
+  return { el: h("fieldset", {}, h("legend", {}, "呼ぶとき"), ...rows.map((r) => r.el)), value: () => rows.filter((r) => r.input.checked).map((r) => r.type) };
+};
+const needEvents = (list) => { if (!list.length) throw new Error("呼ぶときを 1 つ以上選んでください。"); return list; };
+
+/** 送り先の入力欄。値には鍵が入りうるので、登録済みの内容は表示しない */
+function targetFields() {
+  const url = field("URL", "", "https://hook.example.com/mimamori");
+  Object.assign(url.input, { type: "url", maxLength: 2000 });
+  const method = h("select", {}, ...["POST", "PUT", "GET"].map((m) => h("option", { value: m }, m)));
+  const headers = h("textarea", { rows: 3, placeholder: "Authorization: Bearer ...", spellcheck: false });
+  const body = h("textarea", { rows: 4, maxLength: 4000, spellcheck: false });
+  const bodyBox = h("label", { hidden: true }, "本文 ({{text}} や {{device}} などを埋め込めます)", body);
+  const presets = { "": "", slack: '{"text": "{{text}}"}', discord: '{"content": "{{text}}"}', custom: null };
+  const preset = h("select", {}, h("option", { value: "" }, "標準の JSON"), h("option", { value: "slack" }, "Slack 向け"), h("option", { value: "discord" }, "Discord 向け"), h("option", { value: "custom" }, "自分で書く"));
+  const presetBox = h("label", {}, "送る内容", preset);
+  const sync = () => { presetBox.hidden = method.value === "GET"; bodyBox.hidden = presetBox.hidden || preset.value === ""; };
+  preset.onchange = () => { if (presets[preset.value] !== null) body.value = presets[preset.value]; sync(); };
+  method.onchange = sync;
+  return {
+    els: [url.el, h("label", {}, "呼び方", method), presetBox, bodyBox, h("label", {}, "ヘッダー (任意。1 行に 1 つ)", headers)],
+    value: () => ({
+      url: url.input.value, method: method.value, body: bodyBox.hidden ? null : body.value,
+      headers: headers.value.split("\n").filter((l) => l.trim()).map((l) => { const i = l.indexOf(":"); if (i < 1) throw new Error(ERRORS.bad_header); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }),
+    }),
+  };
+}
+
+function hookDialog(hook) {
+  const [name, enabled, events] = [field("名前", hook.name), check("使う", hook.enabled), eventChecks(hook.events)];
+  openDialog({
+    title: `「${hook.name}」の変更`, ok: "保存",
+    body: [name.el, events.el, enabled.el, h("p", { className: "actions" }, button("送り先を入れ直す", () => hookTargetDialog(hook)), button("この連携先を消す", () => hookDeleteDialog(hook), "quiet red"))],
+    onOk: () => api(`/hooks/${hook.id}`, "PATCH", { name: name.input.value, enabled: enabled.input.checked, events: needEvents(events.value()) }).then(() => null),
+  });
+}
+function hookTargetDialog(hook) {
+  const target = targetFields();
+  openDialog({
+    title: `「${hook.name}」の送り先`, ok: "入れ替える", body: [h("p", { className: "sub" }, "今の URL、ヘッダー、本文を、入力した内容にすべて置き換えます。鍵を守るため、今の内容は表示しません。署名の鍵は変わりません。"), ...target.els],
+    onOk: () => api(`/hooks/${hook.id}/target`, "PUT", target.value()).then(() => null),
+  });
+}
+function hookDeleteDialog(hook) {
+  openDialog({
+    title: "連携先を消す", ok: "消す", danger: true, body: [h("p", {}, `「${hook.name}」を消します。元に戻すには、登録し直す必要があります。`)],
+    onOk: () => api(`/hooks/${hook.id}`, "DELETE").then(() => null),
+  });
+}
+function hookTestDialog(hook) {
+  openDialog({
+    title: "外部連携を試す", ok: "試しに送る", danger: true,
+    body: [h("p", {}, `「${hook.name}」を 1 回だけ呼びます。照明やサイレンなどにつないでいる場合は、実際に動くことがあります。`)],
+    onOk: async () => { await api(`/hooks/${hook.id}/test`, "POST", {}); return { title: "送りました", body: [h("p", {}, "連携先に届いていることを確かめてください。")] }; },
+  });
+}
+
 function drillDialog(device) {
   openDialog({
     title: "訓練の通知を送る", ok: "訓練を送る", danger: true,
@@ -185,6 +260,18 @@ const ACTIONS = {
       },
     });
   },
+  "add-hook"() {
+    const [name, events, target] = [field("名前", "", "居間の照明"), eventChecks(["pressed"]), targetFields()];
+    openDialog({
+      title: "連携先を追加", ok: "追加", body: [name.el, events.el, ...target.els],
+      onOk: async () => {
+        const { secret } = await api("/hooks", "POST", { name: name.input.value, events: needEvents(events.value()), ...target.value() });
+        return { title: "追加しました", body: [
+          h("p", {}, "「端末」の「連携」で、この連携先を使う端末を選んでください。選ぶまでは呼びません。"),
+          h("p", {}, "次の鍵は、知らせが本物だと受け手が確かめるときに使います。今だけ表示します。Slack などでは不要です。"), h("code", {}, secret)] };
+      },
+    });
+  },
   "test-notice"() {
     openDialog({
       title: "管理者への通知を試す", ok: "試しに送る", body: [h("p", {}, "異常を知らせる先に、試しの知らせを 1 通送ります。")],
@@ -219,6 +306,7 @@ function problems(s) {
   for (const p of s.phones.filter((x) => x.enabled && x.last4 === null)) list.push(`「${p.name}」の電話番号を読み取れません`);
   if (s.devices.some((d) => d.enabled && d.phones.length) && !s.callers.some((c) => c.enabled)) list.push("電話の順番を決めていますが、使える発信スマホがありません");
   for (const c of s.contacts.filter((x) => x.enabled && x.lost)) list.push(`「${c.name}」に LINE が届きません。ブロックを解除してもらうか、グループに招待し直してください`);
+  for (const x of s.hooks.filter((x) => x.enabled && x.host === null)) list.push(`外部連携「${x.name}」の送り先を読み取れません。登録し直してください`);
   if (!s.webhook_ok) list.push("管理者への通知が届いていません");
   if (s.line.used !== null && s.line.used >= s.line.warn) list.push("LINE の送信数が残り少なくなっています");
   return list;
@@ -242,14 +330,16 @@ function render(s) {
 
   const names = new Map(s.contacts.map((c) => [c.id, c.name]));
   const phoneNames = new Map(s.phones.map((p) => [p.id, p.name]));
+  const hookNames = new Map(s.hooks.map((x) => [x.id, x.name]));
   const tier = (d, t) => d.routes.filter((r) => r.tier === t).map((r) => names.get(r.contact_id)).join("、") || "なし";
   $("devices").replaceChildren(...(s.devices.length ? s.devices.map((d) => h("li", { className: d.enabled ? "" : "off" },
     h("div", {}, h("p", {}, h("strong", {}, d.name)),
       h("p", { className: "sub" }, `主な連絡先: ${tier(d, "primary")} / 予備: ${tier(d, "backup")}`),
       d.phones.length > 0 && h("p", { className: "sub" }, `電話の順番: ${d.phones.map((id) => phoneNames.get(id)).join(" → ")}`),
+      d.hooks.length > 0 && h("p", { className: "sub" }, `外部連携: ${d.hooks.map((id) => hookNames.get(id)).join("、")}`),
       h("p", { className: "sub" }, `最後の点検: ${when(d.last_check_at)}${d.last_check ? `、電波 ${d.last_check.rssi} dBm、版 ${d.last_check.firmware}` : ""}`),
       h("p", { className: "sub" }, `押したときの音: ${d.press_sound ? "鳴らす" : "鳴らさない"}`)),
-    h("div", { className: "actions" }, button("通知先", () => routesDialog(d, s.contacts)), button("電話", () => phoneRoutesDialog(d, s.phones)), d.enabled && button("訓練", () => drillDialog(d), "quiet red"), button("変更", () => editDialog("devices", d)))))
+    h("div", { className: "actions" }, button("通知先", () => routesDialog(d, s.contacts)), button("電話", () => phoneRoutesDialog(d, s.phones)), button("連携", () => hookRoutesDialog(d, s.hooks)), d.enabled && button("訓練", () => drillDialog(d), "quiet red"), button("変更", () => editDialog("devices", d)))))
     : [empty("端末はまだありません。先に連絡先を追加してから、端末を追加してください。")]));
 
   $("contacts").replaceChildren(...(s.contacts.length ? s.contacts.map((c) => h("li", { className: c.enabled ? "" : "off" },
@@ -268,6 +358,12 @@ function render(s) {
   $("phone-tests").replaceChildren(...(s.phone_tests.length ? s.phone_tests.map((t) => h("li", {},
     h("div", {}, `${when(t.created_at)}  ${t.phone}${t.kind === "monthly" ? " (毎月の確認)" : ""}`), h("div", {}, CALLS[t.status]))) : [empty("試しの発信はまだありません。")]));
 
+  const used = new Set(s.devices.flatMap((d) => d.hooks));
+  $("hooks").replaceChildren(...(s.hooks.length ? s.hooks.map((x) => h("li", { className: x.enabled ? "" : "off" },
+    h("div", {}, h("strong", {}, x.name), h("p", { className: "sub" }, x.host === null ? "送り先を読み取れません" : `${x.method} ${x.host}、${x.events.map((t) => HOOK_EVENTS[t]).join("・")}とき`),
+      !used.has(x.id) && h("p", { className: "sub" }, "まだどの端末でも使っていません")),
+    h("div", { className: "actions" }, x.enabled && button("試す", () => hookTestDialog(x), "quiet red"), button("変更", () => hookDialog(x))))) : [empty("連携先はまだありません。")]));
+
   $("agents").replaceChildren(...(s.agents.length ? s.agents.map((a) => h("li", { className: a.enabled ? "" : "off" },
     h("div", {}, h("strong", {}, a.name), h("p", { className: "sub" }, `最後の接続: ${when(a.last_seen_at)}`)),
     h("div", { className: "actions" }, button("変更", () => editDialog("agents", a))))) : [empty("つながっているホームラボはありません。なくても LINE の通知は動きます。")]));
@@ -276,7 +372,8 @@ function render(s) {
     h("div", {}, h("p", {}, e.drill && h("span", { className: "drill" }, "訓練 "), h("strong", {}, `#${e.number} ${e.device}`), `  ${when(e.pressed_at)}`),
       ...e.replies.map((r) => h("p", {}, `${when(r.at)}  ${r.text}`)),
       h("p", { className: "sub" }, e.deliveries.map((d) => `${d.contact}: ${KINDS[d.kind]} ${RESULTS[d.status]}${d.error ? ` (${d.error})` : ""}`).join("、") || "送信なし"),
-      e.calls.length > 0 && h("p", { className: "sub" }, `電話: ${e.calls.map((c) => `${c.phone} ${CALLS[c.status]}`).join("、")}`)),
+      e.calls.length > 0 && h("p", { className: "sub" }, `電話: ${e.calls.map((c) => `${c.phone} ${CALLS[c.status]}`).join("、")}`),
+      e.hooks.length > 0 && h("p", { className: "sub" }, `外部連携: ${e.hooks.map((x) => `${x.hook} ${HOOK_EVENTS[x.type]} ${HOOK_RESULTS[x.status]}${x.error ? ` (${x.error})` : ""}`).join("、")}`)),
     h("div", {}, STATES[e.state]))) : [empty("通知はまだありません。")]));
 }
 

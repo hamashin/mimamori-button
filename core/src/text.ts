@@ -63,6 +63,12 @@ export function closedMessage(e: EventText): object {
   return { type: "text", text: `${e.drill ? "【訓練】" : ""}${quoted(e.device)}の通知 #${e.number} は対応済みになりました` };
 }
 
+/** 外部連携に渡す 1 行の文 */
+export function hookText(e: EventText, type: "pressed" | "replied" | "closed", label = ""): string {
+  if (type === "pressed") return `${e.drill ? "【訓練】" : "【緊急】"}${quoted(e.device)}のボタンが押されました (${dateTimeText(e.pressedAt)})`;
+  return `${e.drill ? "【訓練】" : ""}${quoted(e.device)}の通知 #${e.number} ${type === "replied" ? `に返答がありました: ${label}` : "は対応済みになりました"}`;
+}
+
 export function shareMessage(e: EventText, reply: string): { type: "text"; text: string } {
   return { type: "text", text: `${e.drill ? "【訓練】" : ""}${reply}\n(${quoted(e.device)}の通知 #${e.number})` };
 }

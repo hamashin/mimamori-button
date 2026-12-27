@@ -15,6 +15,7 @@ export interface Settings {
   CHECK_DEADLINE_HOUR: string; AGENT_SILENT_MINUTES: string; RETENTION_DAYS: string;
   CALL_START_MINUTES: string; CALL_RING_SECONDS: string; CALL_ANSWER_WAIT_SECONDS: string; CALL_ROUND_PAUSE_SECONDS: string; CALL_ROUNDS: string;
   CALL_POLL_SECONDS: string; CALL_WATCH_SECONDS: string; CALLER_SILENT_MINUTES: string; CALLER_BATTERY_WARN: string; SIM_REMIND_DAYS: string;
+  HOOK_MAX: string; HOOK_RETRY_MINUTES: string; HOOK_TIMEOUT_SECONDS: string;
 }
 export interface Env extends Settings { CORE: DurableObjectNamespace<Core>; ASSETS: Fetcher }
 

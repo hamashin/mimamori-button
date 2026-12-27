@@ -18,6 +18,7 @@ async function fakeInternet(input: RequestInfo | URL, init?: RequestInit): Promi
     return Response.json({ keys: [{ ...(await exportJWK((await demo.keys).publicKey)), kid: "demo", alg: "RS256", use: "sig" }] });
   }
   if (req.url.startsWith("https://admin.example.com/")) { console.log("[管理者へ]", ((await req.json()) as any).text); return new Response("ok"); }
+  if (new URL(req.url).hostname.endsWith(".example.net")) { console.log("[外部連携]", req.method, await req.text()); return new Response("", { status: req.url.includes("down") ? 503 : 200 }); }
   if (!req.url.startsWith(LINE_API)) throw new Error("デモでは外部に接続しません");
   if (demo.lineDown) return new Response("", { status: 503 });
   const path = req.url.slice(LINE_API.length);

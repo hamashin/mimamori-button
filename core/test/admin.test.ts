@@ -212,3 +212,42 @@ describe("電話の設定", () => {
     expect((await poll()).status).toBe(401);
   });
 });
+
+describe("外部連携の設定", () => {
+  it("登録、端末との結び付け、変更、試し、削除ができる。URL と鍵は状態に出さない", async () => {
+    const device = await seedHome(ctx, ["G1"]);
+    const input = { name: "照明", events: ["pressed", "closed"], url: "https://hook.example.net/in?key=himitsu", headers: [["Authorization", "naisho"]] };
+    const res = await admin("/hooks", input);
+    expect(res.status).toBe(201);
+    const { id, secret } = (await res.json()) as any;
+    expect(secret).toMatch(/^[\w-]{43}$/);
+    expect((await admin(`/devices/${device.id}/hooks`, [id], "PUT")).status).toBe(200);
+    expect((await admin(`/devices/${device.id}/hooks`, [id, id], "PUT")).status).toBe(400);
+    expect((await admin(`/devices/${device.id}/hooks`, ["hok_x"], "PUT")).status).toBe(400);
+    expect((await admin("/devices/dev_x/hooks", [], "PUT")).status).toBe(404);
+    expect((await admin(`/hooks/${id}`, { name: "玄関の照明", events: ["pressed"] }, "PATCH")).status).toBe(200);
+    expect((await admin(`/hooks/${id}/target`, { url: "https://hook.example.net/b" }, "PUT")).status).toBe(200);
+    const s = await state();
+    expect(s.hooks).toEqual([{ id, name: "玄関の照明", enabled: true, events: ["pressed"], host: "hook.example.net", method: "POST", headers: [], custom: false }]);
+    expect(s.devices[0].hooks).toEqual([id]);
+    expect(JSON.stringify(s)).not.toMatch(/himitsu|naisho|config_enc/);
+    expect(JSON.stringify(s)).not.toContain(secret);
+
+    expect((await admin(`/hooks/${id}/test`, {})).status).toBe(200);
+    ctx.http.handler = () => new Response("", { status: 500 });
+    const failed = await admin(`/hooks/${id}/test`, {});
+    expect([failed.status, await failed.json()]).toEqual([502, { error: "hook_failed", detail: "HTTP 500" }]);
+    expect((await admin("/hooks/hok_x/test", {})).status).toBe(404);
+    expect((await admin(`/hooks/${id}`, undefined, "DELETE")).status).toBe(200);
+    expect((await state()).hooks).toEqual([]);
+  });
+
+  it.each([
+    ["POST", "/hooks", { name: "a", events: ["pressed"], url: "https://192.168.0.2/" }], ["POST", "/hooks", { name: "a", events: [], url: "https://a.example.net/" }],
+    ["POST", "/hooks", { name: "", events: ["pressed"], url: "https://a.example.net/" }], ["POST", "/hooks", { name: "a", events: ["boom"], url: "https://a.example.net/" }],
+    ["PATCH", "/hooks/X", {}], ["PATCH", "/hooks/X", { config_enc: "x" }], ["PATCH", "/hooks/X", { events: [] }], ["PUT", "/hooks/X/target", { url: "http://a.example.net/" }],
+  ])("%s %s %j は 400", async (method, path, body) => {
+    const { id } = (await (await admin("/hooks", { name: "a", events: ["pressed"], url: "https://a.example.net/" })).json()) as any;
+    expect((await admin(path.replace("X", id), body, method)).status).toBe(400);
+  });
+});

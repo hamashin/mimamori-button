@@ -7,6 +7,7 @@ export interface Config {
   checkDeadlineHour: number; agentSilentMinutes: number; retentionDays: number;
   callStartMinutes: number; callRingSeconds: number; callAnswerWaitSeconds: number; callRoundPauseSeconds: number; callRounds: number;
   callPollSeconds: number; callWatchSeconds: number; callerSilentMinutes: number; callerBatteryWarn: number; simRemindDays: number;
+  hookMax: number; hookRetryMinutes: number; hookTimeoutSeconds: number;
   accessTeamDomain: string; accessAud: string;
 }
 
@@ -17,6 +18,7 @@ const DEFAULTS = {
   LINE_QUOTA_WARN: 150, REQUEST_WARN: 50_000, CHECK_DEADLINE_HOUR: 11, AGENT_SILENT_MINUTES: 15, RETENTION_DAYS: 365,
   CALL_START_MINUTES: 3, CALL_RING_SECONDS: 20, CALL_ANSWER_WAIT_SECONDS: 60, CALL_ROUND_PAUSE_SECONDS: 120, CALL_ROUNDS: 3,
   CALL_POLL_SECONDS: 10, CALL_WATCH_SECONDS: 3, CALLER_SILENT_MINUTES: 15, CALLER_BATTERY_WARN: 30, SIM_REMIND_DAYS: 14,
+  HOOK_MAX: 10, HOOK_RETRY_MINUTES: 10, HOOK_TIMEOUT_SECONDS: 10,
 } as const;
 const LABEL_MAX = 20; // LINE のボタンの文字数の上限
 const LABEL_COUNT_MAX = 4; // LINE のボタンの数の上限
@@ -70,6 +72,9 @@ function parse(env: Settings): { config: Config; missing: string[]; defaulted: s
     callerSilentMinutes: int("CALLER_SILENT_MINUTES", 6, 1440),
     callerBatteryWarn: int("CALLER_BATTERY_WARN", 1, 99),
     simRemindDays: int("SIM_REMIND_DAYS", 4, 90),
+    hookMax: int("HOOK_MAX", 1, 100),
+    hookRetryMinutes: int("HOOK_RETRY_MINUTES", 1, 1440),
+    hookTimeoutSeconds: int("HOOK_TIMEOUT_SECONDS", 1, 30),
     accessTeamDomain: env.ACCESS_TEAM_DOMAIN ?? "", accessAud: env.ACCESS_AUD ?? "",
   };
   return { config, missing: [...missing], defaulted };

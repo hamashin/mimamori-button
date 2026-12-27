@@ -46,6 +46,7 @@ flowchart LR
 | M5StickS3 のプログラム (`firmware/`) | ビルドとパソコンでの試験まで。実機は未確認 |
 | 自宅サーバーとの連携 (`agent/`、任意): 読み上げ、監視、バックアップ | 動作します |
 | 電話での呼び出し ([手順](docs/setup-phone.md)) | コア、管理画面、発信スマホのアプリは動作します。長時間の放置は未確認 |
+| 外部連携 ([手順](docs/setup-hooks.md)、[API 仕様書](docs/hooks-api.md)、任意): 押されたときなどに、好きな API を呼ぶ | 手元で動作を確認。本番の Cloudflare からは未確認 |
 | SMS | 調査中です |
 
 ## 試す
@@ -65,6 +66,8 @@ LINE や Cloudflare の契約がなくても、パソコンだけで動かせま
 M5StickS3 への書き込みは [docs/setup-firmware.md](docs/setup-firmware.md) にあります。
 
 自宅のサーバーで読み上げやバックアップを使う場合は、[docs/setup-agent.md](docs/setup-agent.md) に進んでください。
+
+必要な環境 (Cloudflare、LINE、連携先のサービスなど) は、構築する人が自分で用意します。無料枠や API の回数の上限も、その環境のものに従います。
 
 ## 文書
 
