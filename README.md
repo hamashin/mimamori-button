@@ -6,6 +6,7 @@
 
 ![画面のイメージ](docs/images/m5-screens.svg)
 
+- [使い方ガイド (PDF)](docs/user-guide/mimamori-user-guide.pdf): ボタンを使う人と家族に渡す冊子。最後のページは貼り紙 (元は `docs/user-guide/guide.html`、作り直しは `docs/user-guide/build.sh`)
 - [説明資料](docs/overview.md): 使い方、家族がすること、注意、費用。使うか考えている人と、通知を受け取る家族向け
 - [新規設定ガイド](docs/planning-guide.md): 決めることの一覧、作業の流れ、設置の日の手順、印刷用のチェックリスト
 
