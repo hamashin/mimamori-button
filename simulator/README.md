@@ -30,7 +30,7 @@ curl -X POST localhost:8787/demo/reply -d '{"label":"向かいます","number":1
 | カウントダウン中に 2 秒長押し (取り消し) | `c` と Enter |
 | 送信後にもう一度押す (再通知) | Enter |
 | 訓練モード | `node simulator/m5.mjs press --drill` |
-| 毎日の点検 | `node simulator/m5.mjs check` |
+| 1 時間ごとの点検 | `node simulator/m5.mjs check` |
 
 ## 仮想の発信スマホ
 

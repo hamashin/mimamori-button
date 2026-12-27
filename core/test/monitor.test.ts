@@ -18,36 +18,19 @@ async function sweepAt(t: number) {
   await runUntil(ctx, t + 1000);
 }
 
-describe("毎日の点検", () => {
-  it("11 時までに点検がない端末を、1 日 1 回だけ知らせる", async () => {
-    await seedHome(ctx, ["G1"]);
-    await sweepAt(jst("2036-12-27T10:59")); expect(adminTexts()).toHaveLength(0);
-    await sweepAt(jst("2036-12-27T11:00")); expect(adminTexts()).toHaveLength(1);
-    expect(adminTexts()[0]).toContain("お母さん");
-    await sweepAt(jst("2036-12-27T23:55")); expect(adminTexts()).toHaveLength(1);
-    await sweepAt(jst("2036-12-28T11:00")); expect(adminTexts()).toHaveLength(2);
-  });
-
-  it("日付は日本時間で判定する (前日の夜の点検は数えない)", async () => {
-    const d = await seedHome(ctx, ["G1"]);
-    ctx.clock.now = jst("2036-12-26T23:59");
-    await ctx.stub.recordCheck(d.id, check);
-    await sweepAt(jst("2036-12-27T11:00"));
-    expect(adminTexts()).toHaveLength(1);
-  });
-
-  it("点検が届いた端末、その日に登録した端末、無効な端末は対象外", async () => {
-    const [a] = [await seedHome(ctx, ["G1"]), await seedHome(ctx, ["G2"])];
-    await sqlOf(ctx.stub, "UPDATE devices SET enabled=0 WHERE id<>?", a.id);
-    ctx.clock.now = jst("2036-12-27T10:03");
+describe("1 時間ごとの点検", () => {
+  it("無効な端末と、登録したばかりの端末は対象外", async () => {
+    const [a, b] = [await seedHome(ctx, ["G1"]), await seedHome(ctx, ["G2"])];
     await ctx.stub.recordCheck(a.id, check);
-    await seedHome(ctx, ["G3"]);
-    await sweepAt(jst("2036-12-27T12:00"));
-    expect(adminTexts()).toHaveLength(0);
+    await sqlOf(ctx.stub, "UPDATE devices SET enabled=0");
+    await sweepAt(ctx.clock.now + 2 * DAY); expect(adminTexts()).toHaveLength(0);
+    await sqlOf(ctx.stub, "UPDATE devices SET enabled=1, created_at=? WHERE id=?", ctx.clock.now, b.id);
+    await sweepAt(ctx.clock.now + HOUR); expect(adminTexts()).toHaveLength(0);
   });
 
   it("点検が再び届いたら、復旧を 1 回知らせる", async () => {
     const d = await seedHome(ctx, ["G1"]);
+    await ctx.stub.recordCheck(d.id, check);
     await sweepAt(jst("2036-12-27T11:00"));
     for (const t of ["2036-12-27T15:00", "2036-12-27T15:05"]) { ctx.clock.now = jst(t); await ctx.stub.recordCheck(d.id, check); }
     await runUntil(ctx, jst("2036-12-27T15:06"));
@@ -149,16 +132,15 @@ describe("見回り", () => {
     await runUntil(ctx, ctx.clock.now + 1000);
     expect(ctx.http.pushes).toHaveLength(1);
   });
-  it("1 年を過ぎた履歴を消すが、返答待ちの通知は消さない", async () => {
-    const d = await seedHome(ctx, ["G1"]);
-    const [old, open] = [eventInput(), eventInput()];
-    await ctx.stub.createEvent(d.id, old);
-    await ctx.stub.createEvent(d.id, open);
+  it("1 年を過ぎた履歴を、返答がなかった通知も含めて消す。再通知の途中のものは消さない", async () => {
+    const [a, b] = [await seedHome(ctx, ["G1"]), await seedHome(ctx, ["G2"])];
+    const [unanswered, active] = [eventInput(), eventInput()];
+    await ctx.stub.createEvent(a.id, unanswered);
     await runUntil(ctx, ctx.clock.now + HOUR);
-    await sqlOf(ctx.stub, "UPDATE events SET state='replied' WHERE id=?", old.event_id);
-    await sweepAt(ctx.clock.now + 364 * DAY); expect(await sqlOf(ctx.stub, "SELECT id FROM events")).toHaveLength(2);
+    await sweepAt(ctx.clock.now + 364 * DAY); expect(await sqlOf(ctx.stub, "SELECT id FROM events")).toHaveLength(1);
+    await ctx.stub.createEvent(b.id, active);
     await sweepAt(ctx.clock.now + 2 * DAY);
-    expect(await sqlOf(ctx.stub, "SELECT id FROM events")).toEqual([{ id: open.event_id }]);
-    expect(await sqlOf(ctx.stub, "SELECT DISTINCT event_id FROM deliveries")).toEqual([{ event_id: open.event_id }]);
+    expect(await sqlOf(ctx.stub, "SELECT id FROM events")).toEqual([{ id: active.event_id }]);
+    expect(await sqlOf(ctx.stub, "SELECT DISTINCT event_id FROM deliveries")).toEqual([{ event_id: active.event_id }]);
   });
 });

@@ -12,7 +12,14 @@ describe("loadConfig", () => {
   it("数値と返答の文言を変換する", () => {
     const c = loadConfig(validEnv);
     expect(c.replyLabels).toEqual(["確認しました", "電話します", "向かいます"]);
-    expect([c.lineQuotaWarn, c.checkDeadlineHour, c.retentionDays]).toEqual([150, 11, 365]);
+    expect([c.lineQuotaWarn, c.checkSilentMinutes, c.retentionDays]).toEqual([150, 180, 365]);
+    expect([c.ackLabel, c.doneLabel, c.followupMinutes]).toEqual(["確認しました", "対応しました", 15]);
+  });
+
+  it("ACK_LABEL が返答ボタンにないと、尋ね直しが動かないので知らせる。尋ねない設定なら問わない", () => {
+    expect(configProblems({ ...validEnv, REPLY_LABELS: "見ました,向かいます" })).toEqual(["ACK_LABEL"]);
+    expect(configProblems({ ...validEnv, REPLY_LABELS: "見ました,向かいます", ACK_LABEL: "見ました" })).toEqual([]);
+    expect(configProblems({ ...validEnv, REPLY_LABELS: "見ました,向かいます", FOLLOWUP_MINUTES: "0" })).toEqual([]);
   });
 
   it("不足した項目名をすべて示し、値は示さない", () => {

@@ -55,7 +55,7 @@ describe("バックアップ", () => {
     const d = await seedHome(ctx, ["G1"], ["G2"]);
     await ctx.stub.createEvent(d.id, eventInput());
     await runUntil(ctx, T0 + 4 * MINUTE);
-    await ctx.stub.createEvent(d.id, eventInput());
+    await ctx.stub.createEvent(d.id, eventInput({ drill: true }));
     const auth = await seedAgent();
     const res = await call("/v1/agent/backup", { auth });
     expect(res.status).toBe(200);

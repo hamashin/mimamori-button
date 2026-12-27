@@ -4,10 +4,10 @@ import { decrypt, encrypt, issueCredential, lookupHash, parseBearer, verifyToken
 import { Hooks, type HookError, type HookInput, type HookPatch, type HookTarget, type HookType } from "./hooks";
 import { LineClient, type LineSource, type PushResult } from "./line";
 import { migrate } from "./migrations";
-import { jstDay, missingChecks, utcDay, type DeviceRow, checkState } from "./monitor";
+import { jstDay, jstDayStart, missingChecks, utcDay, type DeviceRow, checkState } from "./monitor";
 import { Phone, type CallerStatus, type CallJob, type CallReport } from "./phone";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
-import { closedMessage, dateTimeText, hookText, quoted, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type NoticeKind, asksStatus, statusText } from "./text";
+import { closedMessage, dateTimeText, followupMessage, stoppedMessage, hookText, quoted, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type AlertKind, type NoticeKind, asksStatus, statusText } from "./text";
 import type { AgentEvent, BackupRow, BackupV1, CoreDeps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
@@ -20,13 +20,16 @@ const EMERGENCY_NOTICE_LIFETIME = 24 * HOUR; // 緊急の内容は、回数で�
 const FAILURE_PAUSE = 5 * SECOND; // 予期しない失敗の後、同じ処理を休みなく繰り返さないための間隔
 const DELIVERY_LIFETIME = 23 * HOUR; // LINE の再試行キーの有効期間 24 時間を超えない
 const DRILL_LIFETIME = 30 * MINUTE;
+// LINE の通数を守るため、押し直しが続いたら再通知の間隔を空ける
 const NUDGE_INTERVAL = MINUTE;
+const NUDGE_FAST = 3;
+const NUDGE_SLOW_INTERVAL = 5 * MINUTE;
 const NAME_TIMEOUT = 3 * SECOND; // 返答を端末に早く出すため、名前の取得は長く待たない
 const SEEN_INTERVAL = 5 * MINUTE; // ホームラボの生存を書き込む間隔
 const PURGE_BATCH = 100;
 const ANNOUNCE_WINDOW = 2 * MINUTE; // 返答の内容をホームラボに伝え続ける時間
 /** 書き出す表。外部キーの親が先 */
-const BACKUP_TABLES = ["devices", "agents", "contacts", "routes", "events", "deliveries", "replies", "notices", "callers", "phones", "phone_routes", "calls", "hooks", "hook_routes", "hook_jobs"] as const;
+const BACKUP_TABLES = ["devices", "agents", "contacts", "routes", "events", "event_aliases", "deliveries", "replies", "notices", "callers", "phones", "phone_routes", "calls", "hooks", "hook_routes", "hook_jobs"] as const;
 const HISTORY_MAX = 50;
 const ENROLL_LIFETIME = 10 * MINUTE;
 const ENROLL_FAILURES_MAX = 5;
@@ -38,6 +41,8 @@ export interface CheckInput { firmware: string; rssi: number; battery: number | 
 export interface CheckResult { ok: true; line_ok: boolean; server_time: string; press_sound: boolean }
 export interface AdminPatch { name?: string; enabled?: boolean; press_sound?: boolean; monthly?: boolean; sim_due?: string | null }
 export interface RouteInput { contact_id: string; tier: Tier }
+export type AdminTable = "devices" | "agents" | "contacts" | "callers" | "phones";
+export type DeleteResult = "ok" | "not_found" | "in_use";
 export type AdminResult = "ok" | "not_found" | "invalid" | "no_primary";
 export interface LineWebhookEvent {
   type: string; webhookEventId: string; replyToken?: string; source?: LineSource; message?: { type: string; text?: string };
@@ -46,7 +51,7 @@ export interface LineWebhookEvent {
 type EventRow = {
   // call_name は、通知を受けたときの端末の名前
   number: number; id: string; device_id: string; call_name: string; drill: number; pressed_at: number; time_estimated: number;
-  received_at: number; state: EventState; step: number; next_step_at: number | null; last_nudge_at: number | null; ended_at: number | null;
+  received_at: number; state: EventState; step: number; next_step_at: number | null; last_nudge_at: number | null; ended_at: number | null; followup: number; nudges: number;
 };
 type DeliveryRow = {
   id: number; event_id: string; contact_id: string; kind: NoticeKind; tier: Tier; retry_key: string; body: string; attempts: number; created_at: number;
@@ -126,6 +131,7 @@ export class Core extends DurableObject<Env> {
     if (existing) return existing.device_id === deviceId ? this.view(existing) : null;
 
     const now = this.deps.now();
+    if (!input.drill && (await this.mergeEvent(deviceId, input.event_id))) return this.view(this.eventRow(input.event_id)!);
     const pressed = resolvePressedAt(input.pressed_at, input.elapsed_ms, now);
     const firstStepAt = input.drill ? now + DRILL_LIFETIME : (nextStep(this.config.renotify, 0, now)?.at ?? null);
     const event = this.ctx.storage.transactionSync(() => {
@@ -143,6 +149,26 @@ export class Core extends DurableObject<Env> {
     return this.view(event);
   }
 
+  /**
+   * 再通知を続けている間に新しい ID で届いた緊急通知は、同じ通知の押し直しとして扱う。
+   * 盗まれた端末や故障した端末に、LINE の通数を使い切られないようにするため。
+   */
+  private async mergeEvent(deviceId: string, id: string): Promise<boolean> {
+    const [open] = this.all<EventRow>(
+      "SELECT * FROM events WHERE device_id=? AND drill=0 AND state IN ('sending','notified') AND next_step_at IS NOT NULL ORDER BY number DESC LIMIT 1", deviceId);
+    if (!open) return false;
+    this.sql.exec("INSERT INTO event_aliases(id, event_id) VALUES (?, ?)", id, open.id);
+    await this.nudge(deviceId, open.id);
+    return true;
+  }
+
+  /** 訓練を受け付けられるか。同じ ID の送り直しは数えない */
+  async acceptsDrill(deviceId: string, eventId: string): Promise<boolean> {
+    if (this.eventRow(eventId)) return true;
+    const { n } = this.sql.exec<{ n: number }>("SELECT COUNT(*) AS n FROM events WHERE device_id=? AND drill=1 AND received_at >= ?", deviceId, jstDayStart(this.deps.now())).one();
+    return n < this.config.drillDailyMax;
+  }
+
   async getEvent(deviceId: string, eventId: string): Promise<EventView | null> {
     const row = this.eventRow(eventId);
     return row?.device_id === deviceId ? this.view(row) : null;
@@ -154,9 +180,9 @@ export class Core extends DurableObject<Env> {
     if (e?.device_id !== deviceId) return { status: 404 };
     if (e.drill || (e.state !== "sending" && e.state !== "notified")) return { status: 409 };
     const now = this.deps.now();
-    if (e.last_nudge_at !== null && now - e.last_nudge_at < NUDGE_INTERVAL) return { status: 429 };
+    if (e.last_nudge_at !== null && now - e.last_nudge_at < (e.nudges < NUDGE_FAST ? NUDGE_INTERVAL : NUDGE_SLOW_INTERVAL)) return { status: 429 };
     this.ctx.storage.transactionSync(() => {
-      this.sql.exec("UPDATE events SET last_nudge_at=? WHERE id=?", now, e.id);
+      this.sql.exec("UPDATE events SET last_nudge_at=?, nudges=nudges+1 WHERE id=?", now, e.id);
       this.enqueue(e, "nudge", backupIncluded(this.config.renotify, e.received_at, now) ? "all" : "primary");
     });
     await this.reschedule();
@@ -175,6 +201,7 @@ export class Core extends DurableObject<Env> {
           this.tellHooks(e, "closed");
           return;
         }
+        if (e.state === "replied") return this.followUp(e, now);
         let step = e.step;
         let scope: Scope | null = null;
         for (let s = nextStep(steps, step, e.received_at); s && s.at <= now; s = nextStep(steps, ++step, e.received_at)) scope = s.scope;
@@ -186,12 +213,24 @@ export class Core extends DurableObject<Env> {
     });
   }
 
+  /** 「確認しました」の後に動きがない。1 回目は主な連絡先へ尋ね、2 回目は管理者へ知らせる */
+  private followUp(e: EventRow, now: number): void {
+    const { followupMinutes, ackLabel, doneLabel, replyLabels } = this.config;
+    if (!e.followup) {
+      this.sql.exec("UPDATE events SET followup=1, next_step_at=? WHERE id=?", now + followupMinutes * MINUTE, e.id);
+      this.enqueue(e, "followup", "primary", followupMessage(textOf(e), ackLabel, [...new Set([doneLabel, ...replyLabels.filter((l) => l !== ackLabel)])]));
+      return;
+    }
+    this.sql.exec("UPDATE events SET next_step_at=NULL WHERE id=?", e.id);
+    this.insertNotice(`event:${e.id}:followup`, `【緊急】${quoted(e.call_name)}の通知 #${e.number} (${dateTimeText(e.pressed_at)}) は「${ackLabel}」のまま、対応した人がいません`);
+  }
+
   private cancelPending(eventId: string): void {
     this.sql.exec("UPDATE deliveries SET status='cancelled' WHERE event_id=? AND status='pending' AND kind<>'share'", eventId);
   }
 
   private eventRow(id: string): EventRow | undefined {
-    return this.all<EventRow>("SELECT * FROM events WHERE id=?", id)[0];
+    return this.all<EventRow>("SELECT * FROM events WHERE id=? OR id=(SELECT event_id FROM event_aliases WHERE id=?)", id, id)[0];
   }
 
   private view(e: EventRow): EventView {
@@ -208,7 +247,9 @@ export class Core extends DurableObject<Env> {
    * 連絡先ごとに送信待ちを作り、宛先の数を返す。
    * まだ届けられていない分が残る宛先には足さない。LINE の復旧時に同じ知らせが何通も届くのを防ぐ。
    */
-  private enqueue(e: EventRow, kind: Exclude<NoticeKind, "share">, scope: Scope): number {
+  private enqueue(e: EventRow, kind: AlertKind, scope: Scope): number;
+  private enqueue(e: EventRow, kind: "followup", scope: Scope, message: object): number;
+  private enqueue(e: EventRow, kind: AlertKind | "followup", scope: Scope, message?: object): number {
     const targets = this.all<{ contact_id: string; tier: Tier; sent: number; waiting: number }>(
       `SELECT r.contact_id, r.tier,
          EXISTS(SELECT 1 FROM deliveries d WHERE d.event_id=? AND d.contact_id=r.contact_id) AS sent,
@@ -218,7 +259,7 @@ export class Core extends DurableObject<Env> {
     for (const t of targets) {
       if (t.waiting) continue;
       const actual = kind === "renotify" && !t.sent ? "first" : kind; // 初めて受け取る人に「再通知」とは書かない
-      this.insertDelivery(e.id, t.contact_id, actual, t.tier, JSON.stringify(lineMessage(textOf(e), actual, this.config.replyLabels)));
+      this.insertDelivery(e.id, t.contact_id, actual, t.tier, JSON.stringify(message ?? lineMessage(textOf(e), actual as AlertKind, this.config.replyLabels)));
     }
     return targets.length;
   }
@@ -284,7 +325,7 @@ export class Core extends DurableObject<Env> {
       if (ev.type === "join" || ev.type === "follow") this.sql.exec("UPDATE contacts SET lost_at=NULL WHERE dest_lookup=?", lookup);
       const text = ev.type === "message" && ev.message?.type === "text" ? ev.message.text ?? "" : "";
       const enroll = /^登録\s*(\d{8})$/.exec(text.trim());
-      const reply = parseReply(text, this.config.replyLabels);
+      const reply = parseReply(text, [...this.config.replyLabels, this.config.doneLabel]);
       const answer = enroll ? await this.enroll(enroll[1]!, ev.source, dest, lookup)
         : reply ? await this.recordReply(ev, ev.source, lookup, reply)
         : asksStatus(text) ? this.deviceStatus(lookup) : null;
@@ -300,7 +341,7 @@ export class Core extends DurableObject<Env> {
     const now = this.deps.now();
     return statusText(this.all<{ name: string; enabled: number; last_check_at: number | null }>(
       "SELECT d.name, d.enabled, d.last_check_at FROM devices d JOIN routes r ON r.device_id=d.id WHERE r.contact_id=? ORDER BY d.created_at, d.id", contact.id)
-      .map((d) => ({ name: d.name, state: checkState(d, now, this.config.checkDeadlineHour), lastCheckAt: d.last_check_at })));
+      .map((d) => ({ name: d.name, state: checkState(d, now, this.config.checkSilentMinutes), lastCheckAt: d.last_check_at })));
   }
 
   /** 返答を記録し、再通知を止める。応答すべき文があれば返す */
@@ -325,7 +366,10 @@ export class Core extends DurableObject<Env> {
         "INSERT OR IGNORE INTO replies(webhook_event_id, event_id, contact_id, name, label, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
         ev.webhookEventId, e.id, e.contact_id, name, reply.label, now).toArray();
       if (!added.length) return null; // LINE が同じ返答を送り直した
-      this.sql.exec("UPDATE events SET state='replied', ended_at=COALESCE(ended_at, ?), next_step_at=NULL WHERE id=?", now, e.id);
+      const { followupMinutes, ackLabel } = this.config;
+      // 確認しただけの返答では、対応した人がいるかを後で尋ねる。尋ねる時刻は最初の返答で決め、対応の返答があればやめる
+      const next = e.drill || !followupMinutes || reply.label !== ackLabel ? null : e.state === "replied" ? e.next_step_at : now + followupMinutes * MINUTE;
+      this.sql.exec("UPDATE events SET state='replied', ended_at=COALESCE(ended_at, ?), next_step_at=? WHERE id=?", now, next, e.id);
       this.cancelPending(e.id);
       const message = shareMessage(textOf(e), replyText(name, reply.label));
       this.share(e.id, message, e.contact_id);
@@ -501,6 +545,7 @@ export class Core extends DurableObject<Env> {
       phone_tests: tests.map((t) => ({ ...t, created_at: isoJst(t.created_at) })),
       now: isoJst(this.deps.now()),
       webhook_ok: (this.all<{ status: string }>("SELECT status FROM notices WHERE attempts > 0 AND status<>'cancelled' ORDER BY id DESC LIMIT 1")[0]?.status ?? "sent") === "sent",
+      check_silent_minutes: this.config.checkSilentMinutes,
       line: { used: (await this.ctx.storage.get<number>("quota_used")) ?? null, warn: this.config.lineQuotaWarn },
       devices: this.all<{ id: string; name: string; enabled: number; press_sound: number; last_check_at: number | null; last_check_json: string | null }>(
         "SELECT id, name, enabled, press_sound, last_check_at, last_check_json FROM devices ORDER BY created_at, id").map((d) => ({
@@ -539,11 +584,54 @@ export class Core extends DurableObject<Env> {
   async setPhoneRoutes(deviceId: string, phoneIds: string[]): Promise<AdminResult> { return this.phone.setRoutes(deviceId, phoneIds); }
   async testCall(phoneId: string): Promise<AdminResult> { return this.phone.testCall(phoneId); }
 
-  async adminPatch(table: "devices" | "agents" | "contacts" | "callers" | "phones", id: string, patch: AdminPatch): Promise<AdminResult> {
+  async adminPatch(table: AdminTable, id: string, patch: AdminPatch): Promise<AdminResult> {
     if (!this.all(`SELECT 1 AS x FROM ${table} WHERE id=?`, id).length) return "not_found";
-    return this.guardPrimary(() => {
+    const result = this.guardPrimary(() => {
+      if (table === "devices" && patch.enabled === false) this.stopEvents(id);
       for (const [k, v] of Object.entries(patch)) this.sql.exec(`UPDATE ${table} SET ${k}=? WHERE id=?`, typeof v === "boolean" ? Number(v) : v, id);
     }, table === "contacts" && patch.enabled === false);
+    await this.reschedule();
+    return result;
+  }
+
+  /** 使わない端末の、続いている通知、電話、読み上げ、問い合わせを終える */
+  private stopEvents(deviceId: string): void {
+    for (const e of this.all<EventRow>("SELECT * FROM events WHERE device_id=? AND state IN ('sending','notified')", deviceId)) {
+      this.sql.exec("UPDATE events SET state='closed', ended_at=? WHERE id=?", this.deps.now(), e.id);
+      this.cancelPending(e.id);
+      if (!e.drill) this.share(e.id, stoppedMessage(textOf(e)));
+      this.tellHooks(e, "closed");
+    }
+    this.sql.exec("UPDATE events SET next_step_at=NULL WHERE device_id=?", deviceId);
+  }
+
+  /** 登録を消す。緊急時に使うものを誤って消さないように、先に「使わない」にしてもらう */
+  async adminDelete(table: AdminTable, id: string): Promise<DeleteResult> {
+    const [row] = this.all<{ enabled: number }>(`SELECT enabled FROM ${table} WHERE id=?`, id);
+    if (!row) return "not_found";
+    if (row.enabled) return "in_use";
+    this.ctx.storage.transactionSync(() => {
+      if (table === "devices") {
+        for (const e of this.all<{ id: string }>("SELECT id FROM events WHERE device_id=?", id)) this.deleteEvent(e.id);
+        for (const t of ["routes", "phone_routes", "hook_routes"]) this.sql.exec(`DELETE FROM ${t} WHERE device_id=?`, id);
+      }
+      if (table === "contacts") {
+        this.sql.exec("DELETE FROM routes WHERE contact_id=?", id);
+        this.sql.exec("UPDATE deliveries SET status='cancelled' WHERE contact_id=? AND status='pending'", id);
+      }
+      if (table === "phones") {
+        this.sql.exec("DELETE FROM phone_routes WHERE phone_id=?", id);
+        this.sql.exec("UPDATE calls SET status='cancelled', ended_at=? WHERE phone_id=? AND status='queued'", this.deps.now(), id);
+      }
+      this.sql.exec(`DELETE FROM ${table} WHERE id=?`, id);
+    });
+    await this.reschedule();
+    return "ok";
+  }
+
+  private deleteEvent(id: string): void {
+    for (const t of ["event_aliases", "replies", "deliveries", "calls", "hook_jobs"]) this.sql.exec(`DELETE FROM ${t} WHERE event_id=?`, id);
+    this.sql.exec("DELETE FROM events WHERE id=?", id);
   }
 
   async setRoutes(deviceId: string, routes: RouteInput[]): Promise<AdminResult> {
@@ -576,9 +664,11 @@ export class Core extends DurableObject<Env> {
     }
   }
 
-  async startDrill(deviceId: string): Promise<EventView | null> {
-    if (!this.all("SELECT 1 AS x FROM devices WHERE id=? AND enabled=1", deviceId).length) return null;
-    return this.createEvent(deviceId, { event_id: crypto.randomUUID(), pressed_at: this.deps.now(), elapsed_ms: 0, drill: true });
+  async startDrill(deviceId: string): Promise<EventView | "not_found" | "too_many_drills"> {
+    if (!this.all("SELECT 1 AS x FROM devices WHERE id=? AND enabled=1", deviceId).length) return "not_found";
+    const id = crypto.randomUUID();
+    if (!(await this.acceptsDrill(deviceId, id))) return "too_many_drills";
+    return (await this.createEvent(deviceId, { event_id: id, pressed_at: this.deps.now(), elapsed_ms: 0, drill: true }))!;
   }
 
   async adminEnrollCode(name: string): Promise<{ code: string; expires_at: string }> {
@@ -603,7 +693,7 @@ export class Core extends DurableObject<Env> {
 
   // ---- 点検と監視 ----
 
-  /** 端末からの毎日の点検。LINE の鍵まで確かめるが、通数は使わない */
+  /** 端末からの 1 時間ごとの点検。LINE の鍵まで確かめるが、通数は使わない */
   async recordCheck(deviceId: string, input: CheckInput): Promise<CheckResult> {
     const tokenOk = await this.line.tokenOk();
     const primaries = this.all<Dest>(
@@ -616,6 +706,9 @@ export class Core extends DurableObject<Env> {
     const [missed] = this.all<{ dedup_key: string }>(
       "SELECT dedup_key FROM notices WHERE dedup_key LIKE ? AND created_at > ? ORDER BY id DESC LIMIT 1", `check-missing:${deviceId}:%`, d.last_check_at ?? 0);
     if (missed) this.insertNotice(`${missed.dedup_key}:back`, `「${d.name}」の点検が復旧しました`);
+    if (input.battery !== null && input.battery <= this.config.deviceBatteryWarn) {
+      this.insertNotice(`device-battery:${deviceId}:${jstDay(now)}`, `「${d.name}」の電池が残り ${input.battery}% です。電源につながっているかを確かめてください`);
+    }
     if (!tokenOk) this.insertNotice(`line-token:${jstDay(now)}`, "LINE に接続できないか、アクセストークンが無効です。このままでは緊急通知が届かないおそれがあります");
     await this.reschedule();
     return { ok: true, line_ok: lineOk, server_time: isoJst(now), press_sound: !!d.press_sound };
@@ -624,12 +717,12 @@ export class Core extends DurableObject<Env> {
   /** 5 分ごとの見回り。止まった送信を動かし直し、異常を管理者へ知らせ、古い履歴を消す */
   async sweep(): Promise<void> {
     const now = this.deps.now();
-    const { checkDeadlineHour, agentSilentMinutes, retentionDays } = this.config;
+    const { checkSilentMinutes, agentSilentMinutes, retentionDays } = this.config;
     await this.reschedule(); // 後の処理が失敗しても、送信は必ず再開する
 
     const devices = this.all<DeviceRow>("SELECT id, name, last_check_at, created_at FROM devices WHERE enabled=1");
-    for (const d of missingChecks(devices, now, checkDeadlineHour)) {
-      this.insertNotice(`check-missing:${d.id}:${jstDay(now)}`, `「${d.name}」から今日の点検が届いていません。停電、回線、機器の電源を確かめてください`);
+    for (const { device: d, from, days } of missingChecks(devices, now, checkSilentMinutes)) {
+      this.insertNotice(`check-missing:${d.id}:${from}:${days}`, `「${d.name}」から ${Math.floor((now - from) / HOUR)} 時間、点検が届いていません。停電、回線、機器の電源を確かめてください`);
     }
     for (const a of this.all<{ id: string; name: string; last_seen_at: number }>(
       "SELECT id, name, last_seen_at FROM agents WHERE enabled=1 AND last_seen_at < ?", now - agentSilentMinutes * MINUTE)) {
@@ -662,11 +755,7 @@ export class Core extends DurableObject<Env> {
   private purge(before: number): void {
     this.ctx.storage.transactionSync(() => {
       for (const { id } of this.all<{ id: string }>(
-        "SELECT id FROM events WHERE received_at < ? AND state IN ('replied','closed') LIMIT ?", before, PURGE_BATCH)) {
-        this.sql.exec("DELETE FROM replies WHERE event_id=?", id);
-        this.sql.exec("DELETE FROM deliveries WHERE event_id=?", id);
-        this.sql.exec("DELETE FROM events WHERE id=?", id);
-      }
+        "SELECT id FROM events WHERE received_at < ? AND next_step_at IS NULL LIMIT ?", before, PURGE_BATCH)) this.deleteEvent(id);
       this.sql.exec("DELETE FROM notices WHERE created_at < ? AND status<>'pending'", before);
       this.sql.exec("DELETE FROM counters WHERE day < ?", utcDay(before));
     });

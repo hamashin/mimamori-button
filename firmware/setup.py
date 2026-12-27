@@ -3,7 +3,8 @@
 
   python firmware/setup.py [--port /dev/cu.usbmodem101]
 
-鍵とパスワードは画面に出さず、ファイルにも残さない。M5 からは読み出せない。
+鍵とパスワードは画面に出さず、パソコンにも残さない。
+M5 の中では暗号化されない。M5 を手にした人は USB から読み取れるので、なくしたら端末を「使わない」にし、Wi-Fi のパスワードを変える。
 """
 from __future__ import annotations
 

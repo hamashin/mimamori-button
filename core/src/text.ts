@@ -1,7 +1,9 @@
 import type { CheckState } from "./monitor";
 
-/** first=初回、renotify=再通知、nudge=もう一度押された、share=他の人の返答の知らせ */
-export type NoticeKind = "first" | "renotify" | "nudge" | "share";
+/** first=初回、renotify=再通知、nudge=もう一度押された、share=他の人の返答の知らせ、followup=「確認しました」だけのときの問い合わせ */
+export type NoticeKind = "first" | "renotify" | "nudge" | "share" | "followup";
+
+export type AlertKind = Exclude<NoticeKind, "share" | "followup">;
 
 export interface EventText { number: number; device: string; pressedAt: number; timeEstimated: boolean; drill: boolean }
 
@@ -39,20 +41,22 @@ export function honorific(name: string): string {
   return /(さん|ちゃん|くん|君|様|さま|ご家族)$/.test(name) ? name : `${name}さん`;
 }
 
-export function lineMessage(e: EventText, kind: Exclude<NoticeKind, "share">, labels: string[]): object {
+export function lineMessage(e: EventText, kind: AlertKind, labels: string[]): object {
   const head = e.drill ? "【訓練】" : kind === "renotify" ? "【緊急・再通知】" : "【緊急】";
   const action = kind === "nudge" ? "もう一度押されました" : "押されました";
   const text = `${head}${quoted(e.device)}のボタンが${action}\n${dateTimeText(e.pressedAt)}${e.timeEstimated ? " (受信時刻)" : ""}`;
-  return {
-    type: "template",
-    altText: text,
-    template: {
-      type: "buttons",
-      text,
-      // postback ではグループで押した人の ID が取れないことがあるため、発言として返してもらう
-      actions: labels.map((label) => ({ type: "message", label, text: `${label} #${e.number}` })),
-    },
-  };
+  return withButtons(text, labels, e.number);
+}
+
+// postback ではグループで押した人の ID が取れないことがあるため、発言として返してもらう
+const withButtons = (text: string, labels: string[], number: number): object => ({
+  type: "template", altText: text,
+  template: { type: "buttons", text, actions: labels.map((label) => ({ type: "message", label, text: `${label} #${number}` })) },
+});
+
+/** 「確認しました」だけで止まっていないかを尋ねる */
+export function followupMessage(e: EventText, ackLabel: string, labels: string[]): object {
+  return withButtons(`【確認】${quoted(e.device)}の通知 #${e.number} は「${ackLabel}」のままです\n対応できましたか`, labels, e.number);
 }
 
 export function replyText(name: string, label: string): string {
@@ -61,6 +65,10 @@ export function replyText(name: string, label: string): string {
 
 export function closedMessage(e: EventText): object {
   return { type: "text", text: `${e.drill ? "【訓練】" : ""}${quoted(e.device)}の通知 #${e.number} は対応済みになりました` };
+}
+
+export function stoppedMessage(e: EventText): object {
+  return { type: "text", text: `管理者が${quoted(e.device)}を使わない設定にしたため、通知 #${e.number} を終了しました` };
 }
 
 /** 外部連携に渡す 1 行の文 */
@@ -96,5 +104,5 @@ export function statusText(devices: { name: string; state: CheckState; lastCheck
     const state = { off: "停止中です。ボタンを押しても通知されません", never: "まだ点検がありません", ok: `正常${last}`, missing: `点検が届いていません${last}` }[d.state];
     return `${quoted(d.name)}: ${state}`;
   });
-  return [...lines, "点検は 1 日 1 回です。その後に切れた場合は、次の点検まで分かりません"].join("\n");
+  return [...lines, "点検は 1 時間ごとです。その後に切れた場合は、すぐには分かりません"].join("\n");
 }

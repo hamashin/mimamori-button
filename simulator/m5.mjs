@@ -3,7 +3,7 @@
 //   MIMAMORI_URL     コアの URL
 //   MIMAMORI_BEARER  端末の鍵 (管理画面で発行)。引数に書くと他の利用者に見えるため、環境変数だけで受け取る
 //   node m5.mjs press [--drill]   ボタンを押す / 訓練
-//   node m5.mjs check             毎日の点検
+//   node m5.mjs check             1 時間ごとの点検
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
