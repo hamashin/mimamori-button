@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { normalizeNumber } from "../src/phone";
+import numbers from "./fixtures/numbers.json";
 import { call, eventInput, MINUTE, runUntil, seedDevice, seedHome, setupCore, sqlOf, testEnv, T0, type Ctx } from "./helpers";
 
 const SECOND = 1000;
@@ -55,10 +56,9 @@ const reply = (number: number) => ctx.stub.handleWebhook([{
 const notices = async (like: string) => (await sqlOf<{ text: string }>(ctx.stub, "SELECT text FROM notices WHERE dedup_key LIKE ?", like)).map((n) => n.text);
 
 describe("掛け先の番号", () => {
-  it.each([["090-0000-0001", "09000000001"], ["０３ (0000) 0000", null], ["03-1234-5678", "0312345678"], ["018-812-3456", "0188123456"], ["０５０−１２３４−５６７８", "05012345678"]])(
-    "%s は %s", (given, expected) => expect(normalizeNumber(given)).toBe(expected));
-  it.each(["110", "118", "119", "171", "0120123456", "08001234567", "0570012345", "0990123456", "0180123456", "0170123456", "18609000000001", "+819000000001", "0901234567", "090000000012", "", "090abcd0001"])(
-    "%s は拒む", (given) => expect(normalizeNumber(given)).toBeNull());
+  // 発信スマホのアプリの試験でも同じ一覧を使う
+  it.each(numbers.allowed as [string, string][])("%s は %s", (given, expected) => expect(normalizeNumber(given)).toBe(expected));
+  it.each(numbers.refused)("%s は拒む", (given) => expect(normalizeNumber(given)).toBeNull());
   it("同じ番号は 2 回登録できず、番号は暗号化して保存する", async () => {
     await addPhone("090-0000-0001");
     expect(await ctx.stub.createPhone("別名", "09000000001")).toEqual({ error: "duplicate" });

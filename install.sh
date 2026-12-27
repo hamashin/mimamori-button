@@ -3,6 +3,7 @@
 #   ./install.sh core    Cloudflare にコアシステムを配置する
 #   ./install.sh agent   ホームラボの連携プログラムを動かす (任意。podman と systemd のある Linux で、root として)
 #   ./install.sh firmware [setup]   USB でつないだ M5 にプログラムと設定を書き込む (setup だけなら設定のみ)
+#   ./install.sh android [setup]    USB でつないだ発信スマホにアプリと設定を入れる (任意。setup だけなら設定のみ)
 # 設定は .env。既存の値は変えず、足りない項目だけを足す。
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -169,9 +170,56 @@ install_firmware() {
     "$bin/python" firmware/setup.py
 }
 
+# 発信スマホのアプリを作り、USB でつないだスマホに入れる
+install_android() {
+    command -v adb > /dev/null || die "adb を入れてください (説明は docs/setup-phone.md)"
+    local home="${ANDROID_HOME:-$HOME/Library/Android/sdk}" pkg=io.github.mimamori.caller state api host key
+    if [ "${1:-}" != setup ]; then
+        [ -d "$home/licenses" ] || die "Android SDK がありません。場所を ANDROID_HOME で指定してください (説明は docs/setup-phone.md)"
+        # Homebrew の Java は、場所を教えないと見つからない
+        local java="${JAVA_HOME:-}" brew_java=/opt/homebrew/opt/openjdk@17/libexec/openjdk.jdk/Contents/Home
+        if [ -z "$java" ] && [ -d "$brew_java" ]; then java="$brew_java"; fi
+        (cd android && JAVA_HOME="$java" ANDROID_HOME="$home" ./gradlew -q testDebugUnitTest assembleRelease) || die "アプリを作れませんでした"
+    fi
+    state="$(adb get-state 2>&1 || true)"
+    [ "$state" = device ] || die "スマホを確認できません。USB デバッグを有効にして 1 台だけつなぎ、スマホに出る確認で許可してください"
+    if [ "${1:-}" != setup ]; then
+        adb install -r android/app/build/outputs/apk/release/app-release.apk > /dev/null || die "スマホに入れられませんでした"
+    fi
+
+    # スマホの画面で許可する代わりに、必要な権限だけを付ける
+    api="$(adb shell -n getprop ro.build.version.sdk | tr -d '\r')"
+    adb shell -n pm grant "$pkg" android.permission.CALL_PHONE
+    adb shell -n pm grant "$pkg" android.permission.READ_PHONE_STATE
+    if [ "$api" -ge 33 ]; then adb shell -n pm grant "$pkg" android.permission.POST_NOTIFICATIONS; fi
+    if [ "$api" -ge 29 ]; then adb shell -n cmd role add-role-holder android.app.role.DIALER "$pkg"; fi
+    adb shell -n dumpsys deviceidle whitelist "+$pkg" > /dev/null
+    adb shell -n am start -n "$pkg/.MainActivity" > /dev/null
+
+    read -r -p "コアのホスト名 (例 mimamori.example.com。空なら変えない): " host
+    if [ -n "$host" ]; then
+        read -r -s -p "発信スマホの鍵 (cal_ で始まる。入力しても表示されません): " key; echo
+        [[ "$host" =~ ^[A-Za-z0-9.-]+$ && "$key" =~ ^cal_[A-Za-z0-9_-]{12}\.[A-Za-z0-9_-]{43}$ ]] || die "ホスト名か鍵の形が違います"
+        # 他の利用者に見えないように、引数ではなく標準入力で渡す
+        printf '{"host":"%s","bearer":"%s"}' "$host" "$key" | adb shell content write --uri "content://$pkg.setup/"
+    fi
+
+    local i out=""
+    for ((i = 0; i < VERIFY_TRIES; i++)); do
+        out="$(adb shell -n content query --uri "content://$pkg.setup/" 2>/dev/null || true)"
+        if [[ "$out" == *"condition=WAITING"* ]]; then
+            echo "つながりました。設定が終わったら、スマホの USB デバッグを切ってください"
+            return
+        fi
+        [ "$VERIFY_WAIT" = 0 ] || sleep "$VERIFY_WAIT"
+    done
+    die "コアにつながりません。スマホの画面に出ている内容を確かめてください (${out##*condition=})"
+}
+
 case "${1:-}" in
     core) install_core ;;
     agent) install_agent ;;
     firmware) install_firmware "${2:-}" ;;
-    *) echo "使い方: ./install.sh core | agent | firmware [setup]" >&2; exit 2 ;;
+    android) install_android "${2:-}" ;;
+    *) echo "使い方: ./install.sh core | agent | firmware [setup] | android [setup]" >&2; exit 2 ;;
 esac
