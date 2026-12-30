@@ -32,4 +32,10 @@ const char* wifiInputError(const Wifi& wifi) {
   return nullptr;
 }
 
+const char* wifiListError(const WifiList& list, bool allowEmpty) {
+  if ((list.empty() && !allowEmpty) || list.size() > WIFI_MAX) return "Wi-Fi は 1 から 3 件です";
+  for (const Wifi& w : list) if (w.first.empty()) return "Wi-Fi の名前が空です";
+  return nullptr;
+}
+
 }  // namespace mimamori

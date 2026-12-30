@@ -140,6 +140,8 @@ int main() {
   test("Wi-Fi の入力の誤りを見つける。パスワードなしの Wi-Fi は認める", [] {
     CHECK(!wifiInputError({"home", "12345678"})); CHECK(!wifiInputError({"open", ""})); CHECK(!wifiInputError({std::string(32, 'a'), std::string(63, 'b')}));
     CHECK(wifiInputError({"", "12345678"})); CHECK(wifiInputError({std::string(33, 'a'), "12345678"}));
+    CHECK(!wifiListError({}, true)); CHECK(wifiListError({}, false)); CHECK(!wifiListError({{"a", ""}}, false)); CHECK(wifiListError({{"", "12345678"}}, true));
+    CHECK(!wifiListError({{"a", ""}, {"b", ""}, {"c", ""}}, true)); CHECK(wifiListError({{"a", ""}, {"b", ""}, {"c", ""}, {"d", ""}}, true));
     CHECK(wifiInputError({"home", "1234567"})); CHECK(wifiInputError({"home", std::string(65, 'b')}));
   });
   test("訓練は 3 分操作がなければ戻る", [] { Sim s; s.enterDrill(); s.run(181'000); CHECK(s.flow.screen() == Screen::Idle); });

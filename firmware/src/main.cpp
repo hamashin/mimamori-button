@@ -78,7 +78,7 @@ class App {
     configured_ = network.has_value();
     if (!configured_) return;
     flow_.setSilent(!settings_.pressSound());
-    if (settings_.portal()) {
+    if (settings_.portal() || (network->wifi.empty() && !settings_.pending())) {  // Wi-Fi が 1 件もなければ、設定の画面から始める
       settings_.setPortal(false);  // 途中で電源を入れ直せば、いつもの状態に戻る
       portal_ = std::make_unique<Portal>(now());
       return;

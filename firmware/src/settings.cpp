@@ -20,19 +20,18 @@ void write(const char* key, const std::string& value) {
   if (value.empty()) p.remove(key); else p.putString(key, value.c_str());
   p.end();
 }
-const char* wifiError(JsonArrayConst wifi) {
-  if (wifi.size() < 1 || wifi.size() > mimamori::WIFI_MAX) return "Wi-Fi は 1 から 3 件です";
-  for (JsonObjectConst w : wifi) if (std::string(w["ssid"] | "").empty()) return "Wi-Fi の名前が空です";
-  return nullptr;
+mimamori::WifiList wifiList(JsonArrayConst wifi) {
+  mimamori::WifiList list;
+  for (JsonObjectConst w : wifi) list.emplace_back(w["ssid"] | "", w["password"] | "");
+  return list;
 }
 }  // namespace
 
 std::optional<NetConfig> Settings::network() const {
   JsonDocument d;
   if (deserializeJson(d, read("config"))) return std::nullopt;
-  NetConfig c{d["url"] | "", d["bearer"] | "", {}};
-  for (JsonObjectConst w : d["wifi"].as<JsonArrayConst>()) c.wifi.emplace_back(w["ssid"] | "", w["password"] | "");
-  if (c.url.empty() || c.bearer.empty() || c.wifi.empty()) return std::nullopt;
+  NetConfig c{d["url"] | "", d["bearer"] | "", wifiList(d["wifi"])};
+  if (c.url.empty() || c.bearer.empty()) return std::nullopt;
   return c;
 }
 
@@ -48,7 +47,10 @@ const char* Settings::apply(const std::string& json) {
   const std::string url = d["url"] | "", bearer = d["bearer"] | "";
   if (url.rfind("https://", 0) != 0 || url.back() == '/') return "URL は https:// で始め、最後に / を付けないでください";
   if (bearer.rfind("dev_", 0) != 0 || bearer.find('.') == std::string::npos) return "端末の鍵が違います";
-  if (const char* error = wifiError(d["wifi"])) return error;
+  const auto wifi = wifiList(d["wifi"]);
+  if (const char* error = mimamori::wifiListError(wifi, true)) return error;
+  JsonDocument old;
+  if (wifi.empty() && !deserializeJson(old, read("config"))) d["wifi"] = old["wifi"];  // 空なら、今の Wi-Fi を残す
   const int volume = d["volume"] | VOLUME_DEFAULT;
   if (volume < 0 || volume > 255) return "音量は 0 から 255 です";
   std::string text;
@@ -60,7 +62,7 @@ const char* Settings::apply(const std::string& json) {
 const char* Settings::applyWifi(const std::string& json) {
   JsonDocument wifi, d;
   if (deserializeJson(wifi, json)) return "形式が違います";
-  if (const char* error = wifiError(wifi.as<JsonArrayConst>())) return error;
+  if (const char* error = mimamori::wifiListError(wifiList(wifi.as<JsonArrayConst>()), false)) return error;
   if (!network() || deserializeJson(d, read("config"))) return "先に、端末の鍵を含む最初の設定をしてください";
   d["wifi"] = wifi;
   std::string text;
