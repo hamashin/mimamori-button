@@ -3,6 +3,7 @@ package io.github.mimamori.caller
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.role.RoleManager
 import android.content.Intent
 import android.net.Uri
@@ -16,14 +17,16 @@ import android.text.format.DateFormat
 import android.view.View
 import android.widget.EditText
 import android.widget.TextView
-import android.widget.Toast
 import com.google.zxing.integration.android.IntentIntegrator
 
 /** 今の様子と、足りない準備だけを出す画面 */
 class MainActivity : Activity() {
     private val app get() = application as App
     private lateinit var state: TextView
+    private lateinit var setupState: TextView
+    private lateinit var scan: TextView
     private lateinit var host: EditText
+    private lateinit var byHand: List<View>
     private lateinit var details: TextView
     private lateinit var hangUp: View
     private lateinit var dialer: View
@@ -40,23 +43,27 @@ class MainActivity : Activity() {
         dialer = page.button(R.string.prepare_dialer, ::askDialer)
         permission = page.button(R.string.prepare_permission) { requestPermissions(PERMISSIONS, 0) }
         battery = page.button(R.string.prepare_battery, ::askBattery)
-        page.text().setText(R.string.setup_title)
-        page.button(R.string.setup_scan) {
+        setupState = page.text()
+        scan = page.button(R.string.setup_scan) {
             IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt(getString(R.string.setup_scan_prompt))
                 .setBeepEnabled(false).setOrientationLocked(false).initiateScan()
         }
+        page.button(R.string.setup_by_hand) { byHand.forEach { it.showIf(it.visibility != View.VISIBLE) } }
         host = page.input(R.string.setup_host, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
         app.store.setup?.let { host.setText(it.url.removePrefix("https://")) }
         val key = page.input(R.string.setup_key, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
-        page.button(R.string.setup_save) {
+        val saveButton = page.button(R.string.setup_save) {
             if (save(Setup.of(host.text.toString(), key.text.toString()))) key.text.clear()
         }
+        byHand = listOf(host, key, saveButton) // 普段は隠す。空の欄が見えると、設定が終わっていないように見えるため
+        byHand.forEach { it.showIf(false) }
         WatchService.start(this)
     }
 
     private fun save(setup: Setup?): Boolean {
         val saved = setup?.let(app.store::save) == true
-        Toast.makeText(this, if (saved) R.string.setup_saved else R.string.setup_invalid, Toast.LENGTH_LONG).show()
+        AlertDialog.Builder(this).setTitle(if (saved) R.string.setup_saved else R.string.setup_failed)
+            .setMessage(if (saved) R.string.setup_saved_detail else R.string.setup_invalid).setPositiveButton(android.R.string.ok, null).show()
         return saved
     }
 
@@ -73,6 +80,9 @@ class MainActivity : Activity() {
 
     private fun show() {
         val m = app.monitor
+        val setup = app.store.setup
+        setupState.text = if (setup == null) getString(R.string.setup_needed) else getString(R.string.setup_done, setup.url.removePrefix("https://"))
+        scan.setText(if (setup == null) R.string.setup_scan else R.string.setup_scan_again)
         state.setText(m.condition.text)
         val last = m.lastOk?.let { DateFormat.format("M/d HH:mm:ss", it).toString() } ?: getString(R.string.never)
         details.text = listOfNotNull(

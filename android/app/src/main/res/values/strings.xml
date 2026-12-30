@@ -26,12 +26,17 @@
     <string name="prepare_dialer">標準の電話アプリにする</string>
     <string name="prepare_permission">電話の権限を許可する</string>
     <string name="prepare_battery">電池の最適化から外す</string>
-    <string name="setup_title">コアにつなぐ設定</string>
+    <string name="setup_needed">管理画面の QR コードを読み取ると、自動で保存してつながります</string>
+    <string name="setup_done">設定は保存済みです (%1$s)。入力するものはありません</string>
+    <string name="setup_by_hand">手で入力する</string>
     <string name="setup_host">コアのホスト名</string>
     <string name="setup_key">発信スマホの鍵 (cal_ で始まる)</string>
     <string name="setup_save">保存する</string>
     <string name="setup_saved">保存しました</string>
-    <string name="setup_invalid">ホスト名か鍵の形が違います</string>
+    <string name="setup_saved_detail">入力するものはもうありません。画面の上に「つながっています」と出れば完了です</string>
+    <string name="setup_failed">保存できませんでした</string>
+    <string name="setup_invalid">ホスト名か鍵の形が違います。管理画面の QR コードか確かめてください</string>
     <string name="setup_scan">QR コードで設定</string>
+    <string name="setup_scan_again">QR コードで設定し直す</string>
     <string name="setup_scan_prompt">管理画面の QR コードを枠に入れてください</string>
 </resources>
