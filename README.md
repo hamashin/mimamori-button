@@ -6,10 +6,11 @@
 
 ![ボタンを押してから、家族の返事が画面に出て、終わるまで](docs/images/demo.gif)
 
-実機を撮影し、待ち時間を早送りにしたものです。名前は隠し、LINE の画面はイメージに差し替えています ([音のない動画 (MP4)](docs/images/demo.mp4)、[画面の一覧](docs/images/m5-screens.svg))。
+実機を撮影し、待ち時間を早送りにしたものです。名前は隠し、LINE の画面はイメージに差し替えています ([音のない動画 (MP4)](docs/images/demo.mp4)、[画面の一覧](docs/screens.md))。
 
 - [使い方ガイド (PDF)](docs/user-guide/mimamori-user-guide.pdf): ボタンを使う人と家族に渡す冊子。最後のページは貼り紙 (元は `docs/user-guide/guide.html`、作り直しは `docs/user-guide/build.sh`)
 - [説明資料](docs/overview.md): 使い方、家族がすること、注意、費用。使うか考えている人と、通知を受け取る家族向け
+- [画面の一覧](docs/screens.md): M5 と管理画面
 - [よくある質問](docs/faq.md): 使い方、Wi-Fi、つながらないとき、電話での呼び出し
 - [新規設定ガイド](docs/planning-guide.md): 決めることの一覧、作業の流れ、設置の日の手順、印刷用のチェックリスト
 
