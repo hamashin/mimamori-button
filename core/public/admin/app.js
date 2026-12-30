@@ -1,4 +1,5 @@
 import { qrImage } from "./qr.js";
+import { createWizard } from "./wizard.js";
 
 const REFRESH_MS = 15_000;
 const $ = (id) => document.getElementById(id);
@@ -45,8 +46,13 @@ const HOOK_EVENTS = { pressed: "ボタンが押された", replied: "返答が�
 const HOOK_RESULTS = { sent: "送信済み", pending: "送信待ち", failed: "失敗", cancelled: "取り消し" };
 const isOpen = (e) => e.state === "sending" || e.state === "notified";
 
-/** 入力の窓を開く。onOk が値を返したら、その内容を続けて表示する */
-function openDialog({ title, body, ok, onOk, danger = false }) {
+/**
+ * 入力の窓を開く。onOk が値を返したら、その内容を続けて表示する。関数なら、最新の状態を渡して作らせる。
+ * wait があれば、next が次の内容を返すまで、一定の間隔で状態を調べる
+ */
+function openDialog({ title, body, ok, onOk, danger = false, wait }) {
+  const step = crypto.randomUUID();
+  $("dialog").dataset.step = step;
   $("dialog-title").textContent = title;
   $("dialog-body").replaceChildren(...body);
   $("dialog-error").textContent = "";
@@ -58,11 +64,21 @@ function openDialog({ title, body, ok, onOk, danger = false }) {
     $("dialog-ok").disabled = true;
     try {
       const next = await onOk();
-      await refresh();
-      if (next) openDialog(next); else $("dialog").close();
+      const s = await refresh();
+      if (typeof next === "function" && !s) throw new Error("保存しましたが、最新の状態を読み込めません。画面を読み直してください。");
+      if (next) openDialog(typeof next === "function" ? next(s) : next); else $("dialog").close();
     } catch (e) { $("dialog-error").textContent = e.message; } finally { $("dialog-ok").disabled = false; }
   };
   if (!$("dialog").open) $("dialog").showModal();
+  const poll = async () => {
+    const shown = () => $("dialog").open && $("dialog").dataset.step === step;
+    if (!shown()) return;
+    const s = document.hidden ? null : await refresh();
+    if (!shown()) return;
+    const next = s && wait.next(s);
+    if (next) openDialog(next); else setTimeout(poll, wait.every);
+  };
+  if (wait) setTimeout(poll, wait.every);
 }
 const field = (label, value = "", placeholder = "") => {
   const input = h("input", { value, placeholder, maxLength: 50, required: true });
@@ -253,7 +269,10 @@ function closeDialog(event) {
   });
 }
 
+const wizard = createWizard({ h, api, openDialog, field, check, button, showKey, showCallerKey, drillDialog, testCallDialog });
+
 const ACTIONS = {
+  async wizard() { const s = await refresh(); if (s) openDialog(wizard(s)); },
   "add-device"() {
     const name = field("M5 の名前", "", "実家の居間");
     openDialog({
@@ -413,9 +432,10 @@ function render(s) {
 }
 
 async function refresh() {
-  try { render(await api("/state")); } catch {
+  try { const s = await api("/state"); render(s); return s; } catch {
     $("summary").textContent = "最新の状態を読み込めません。ログインの期限が切れていれば、画面を読み直してください。";
     $("summary").className = "bad";
+    return null;
   }
 }
 // 見ていない間は読み込まない。無料枠を使わないため
