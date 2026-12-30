@@ -15,7 +15,7 @@ using namespace mimamori;
 namespace {
 constexpr int64_t CLOCK_VALID_FROM = 1'767'225'600;  // 2026-01-01。これより前なら、時計がまだ合っていない
 constexpr int JST_SECONDS = 9 * 3600;
-constexpr int64_t TOAST_MS = 5000, POWER_RETRY_MS = 60000;
+constexpr int64_t TOAST_MS = 5000, WIFI_SAVED_MS = 10000, POWER_RETRY_MS = 60000;
 constexpr size_t SERIAL_LINE_MAX = 2048;
 
 std::string newId() {
@@ -120,7 +120,7 @@ class App {
       wifiSaved_ = true;
       wifiError_ = settings_.addWifi(portal_->choice().wifi, portal_->choice().keep);
     }
-    if (t - portal_->since() > TOAST_MS) ESP.restart();
+    if (t - portal_->since() > WIFI_SAVED_MS) ESP.restart();
   }
 
   void guideWifi(View::State& s) const {
@@ -132,7 +132,7 @@ class App {
       case Portal::Step::Open: s.guide = {"スマホで", "設定する", "開かない時", "読み取る"}; break;
       case Portal::Step::Trying: s.guide = {"つないでいます", "お待ちください"}; break;
       case Portal::Step::Failed: s.guide = {"つながりません", "名前とパスワードを", "確かめてください"}; break;
-      case Portal::Step::Connected: s.guide = {wifiError_ ? "保存できません" : "つながりました", wifiError_ ? wifiError_ : "設定を保存しました"}; break;
+      case Portal::Step::Connected: s.guide = {wifiError_ ? "保存できません" : "つながりました", wifiError_ ? wifiError_ : "設定を保存しました", "このまま再起動します"}; break;
     }
   }
 
