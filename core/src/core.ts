@@ -31,7 +31,7 @@ const PURGE_BATCH = 100;
 const ANNOUNCE_WINDOW = 2 * MINUTE; // 返答の内容をホームラボに伝え続ける時間
 /** 書き出す表。外部キーの親が先 */
 const BACKUP_TABLES = ["devices", "agents", "contacts", "routes", "events", "event_aliases", "deliveries", "replies", "notices", "callers", "phones", "phone_routes", "calls", "hooks", "hook_routes", "hook_jobs"] as const;
-const HISTORY_MAX = 50;
+const HISTORY_MAX = 30; // 端末ごと。ある家の訓練が続いても、別の家の履歴が隠れない
 const ENROLL_LIFETIME = 10 * MINUTE;
 const ENROLL_FAILURES_MAX = 5;
 const TROUBLE_ATTEMPTS = 2; // この回数失敗したら管理者へ知らせる
@@ -589,8 +589,8 @@ export class Core extends DurableObject<Env> {
         .map(({ lost_at, ...c }) => ({ ...c, enabled: !!c.enabled, lost: lost_at !== null })),
       agents: this.all<{ id: string; name: string; enabled: number; last_seen_at: number | null }>("SELECT id, name, enabled, last_seen_at FROM agents ORDER BY created_at, id")
         .map((a) => ({ id: a.id, name: a.name, enabled: !!a.enabled, last_seen_at: iso(a.last_seen_at) })),
-      events: this.all<EventRow>("SELECT * FROM events ORDER BY number DESC LIMIT ?", HISTORY_MAX)
-        .map((e) => ({ ...this.view(e), drill: !!e.drill, device: e.call_name, deliveries: deliveries(e.id), calls: this.phone.callsOf(e.id), hooks: this.hooks.jobsOf(e.id) })),
+      events: this.all<EventRow>("SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY device_id ORDER BY number DESC) AS nth FROM events) WHERE nth <= ? ORDER BY number DESC", HISTORY_MAX)
+        .map((e) => ({ ...this.view(e), drill: !!e.drill, device: e.call_name, device_id: e.device_id, deliveries: deliveries(e.id), calls: this.phone.callsOf(e.id), hooks: this.hooks.jobsOf(e.id) })),
     };
   }
 

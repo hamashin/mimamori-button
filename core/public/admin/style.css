@@ -14,6 +14,11 @@ h2 { font-size: 1.05rem; margin: 0; }
 #summary.bad, .bad { color: var(--alarm); font-weight: 600; }
 section { padding: 1.25rem 0; border-bottom: 1px solid var(--line); }
 section:last-child { border-bottom: 0; }
+[hidden] { display: none; }
+#tabs { display: flex; flex-wrap: wrap; gap: .25rem; margin-top: 1rem; border-bottom: 1px solid var(--line); }
+#tabs button { background: transparent; color: var(--sub); border: 0; border-bottom: 3px solid transparent; border-radius: 0; white-space: normal; }
+#tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.count { margin-left: .5rem; color: var(--alarm); font-size: .9rem; font-weight: 600; }
 .head { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 #open { border: 2px solid var(--alarm); background: var(--alarm-bg); border-radius: 6px; padding: 1rem; margin-top: 1rem; }
 #open h2 { color: var(--alarm); font-size: 1.25rem; }
