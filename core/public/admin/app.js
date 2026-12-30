@@ -334,6 +334,11 @@ function problems(s) {
   for (const c of s.callers.filter((x) => x.enabled && x.last_seen_at)) if (minutesSince(c.last_seen_at, s.now) > 15) list.push(`「${c.name}」との接続が途絶えています。電話がかかりません`);
   for (const p of s.phones.filter((x) => x.enabled && x.last4 === null)) list.push(`「${p.name}」の電話番号を読み取れません`);
   if (s.devices.some((d) => d.enabled && d.phones.length) && !s.callers.some((c) => c.enabled)) list.push("電話の順番を決めていますが、使える発信スマホがありません");
+  if (s.callers.some((c) => c.enabled)) {
+    const usable = new Set(s.phones.filter((p) => p.enabled).map((p) => p.id));
+    if (!usable.size) list.push("発信スマホを登録していますが、電話の掛け先がありません。電話はかかりません。「電話」の「掛け先を追加」で登録してください");
+    else for (const d of s.devices.filter((x) => x.enabled && !x.phones.some((id) => usable.has(id)))) list.push(`「${d.name}」に電話の掛け先が決まっていません。電話はかかりません。端末の「電話」で選んでください`);
+  }
   for (const c of s.contacts.filter((x) => x.enabled && x.lost)) list.push(`「${c.name}」に LINE が届きません。ブロックを解除してもらうか、グループに招待し直してください`);
   for (const x of s.hooks.filter((x) => x.enabled && x.host === null)) list.push(`外部連携「${x.name}」の送り先を読み取れません。登録し直してください`);
   if (!s.webhook_ok) list.push("管理者への通知が届いていません");

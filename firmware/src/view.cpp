@@ -3,6 +3,7 @@
 #include <algorithm>
 
 using mimamori::Screen;
+using mimamori::SideHint;
 using mimamori::Sound;
 
 namespace {
@@ -74,16 +75,37 @@ void View::page(uint16_t back, uint16_t fore, const std::vector<Line>& lines, bo
   canvas_.pushSprite(0, 0);
 }
 
+void View::qrPage(const std::string& qr, const std::vector<std::string>& guide) {
+  constexpr int QR_VERSION = 3, LINE = SMALL + GAP;  // 版 3 なら 1 マスが 4 ドットになり、離れても読み取れる
+  canvas_.fillSprite(C_WHITE);
+  canvas_.qrcode(qr.c_str(), 0, 0, HEIGHT, QR_VERSION, false);
+  canvas_.setFont(font(SMALL));
+  canvas_.setTextColor(C_BLACK);
+  int y = (HEIGHT - LINE * static_cast<int>(guide.size()) + GAP) / 2;
+  for (const auto& text : guide) {
+    canvas_.setTextSize(std::min(1.0f, float(WIDTH - HEIGHT - 2) / std::max<int>(1, canvas_.textWidth(text.c_str()))));
+    canvas_.drawString(text.c_str(), (WIDTH + HEIGHT) / 2, y);
+    canvas_.setTextSize(1);
+    y += LINE;
+  }
+  canvas_.pushSprite(0, 0);
+}
+
 void View::draw(const State& s, uint32_t now) {
-  const std::string key = std::to_string(static_cast<int>(s.screen)) + (s.configured ? "c" : "-") + (s.drill ? "d" : "-") + (s.sideHint ? "h" : "-") +
-                          (s.checkFailed ? "f" : "-") + (s.checked ? "o" : "-") + std::to_string(s.countdown) + "|" + s.reply + "|" + s.toast + "|" + s.pressedAt;
+  std::string guide = s.qr;
+  for (const auto& text : s.guide) guide += "/" + text;
+  const std::string key = std::to_string(static_cast<int>(s.screen)) + (s.configured ? "c" : "-") + (s.drill ? "d" : "-") + std::to_string(static_cast<int>(s.sideHint)) +
+                          (s.checkFailed ? "f" : "-") + (s.checked ? "o" : "-") + std::to_string(s.countdown) + "|" + s.reply + "|" + s.toast + "|" + s.pressedAt + "|" + guide;
   const std::string full = key + "|" + s.clock;
-  const bool quiet = s.screen == Screen::Idle && !s.sideHint && s.configured;
+  const bool quiet = s.screen == Screen::Idle && s.sideHint == SideHint::None && s.configured && s.guide.empty();
   if (full != last_) {
     if (last_.compare(0, key.size() + 1, key + "|") != 0) changedAt_ = now;  // 時計が進んだだけなら明るくしない
     last_ = full;
-    if (!s.configured) page(C_GRAY, C_WHITE, {{"設定が必要です", MIDDLE}, {"USB でパソコンに", SMALL}, {"つないでください", SMALL}}, false);
-    else if (s.sideHint) page(C_PURPLE, C_WHITE, {{"離すと訓練に入ります", SMALL}}, false);
+    if (!s.qr.empty()) qrPage(s.qr, s.guide);
+    else if (!s.guide.empty()) page(C_BLUE, C_WHITE, [&] { std::vector<Line> l; for (const auto& text : s.guide) l.push_back({text, l.empty() ? MIDDLE : SMALL}); return l; }(), false);
+    else if (!s.configured) page(C_GRAY, C_WHITE, {{"設定が必要です", MIDDLE}, {"USB でパソコンに", SMALL}, {"つないでください", SMALL}}, false);
+    else if (s.sideHint == SideHint::Wifi) page(C_BLUE, C_WHITE, {{"離すと Wi-Fi の設定", SMALL}, {"に入ります", SMALL}}, false);
+    else if (s.sideHint == SideHint::Drill) page(C_PURPLE, C_WHITE, {{"離すと訓練に入ります", SMALL}}, false);
     else switch (s.screen) {
       case Screen::Idle:
         if (s.checkFailed) page(C_YELLOW, C_BLACK, {{"通信できません", LARGE}, {"家族に電話してください", SMALL}, {"ボタンで音を止める", SMALL}}, false);

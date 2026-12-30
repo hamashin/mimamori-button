@@ -10,6 +10,7 @@ namespace mimamori {
 
 enum class Screen { Idle, Countdown, Canceled, Sending, Unreachable, Sent, Replied, Closed, DrillReady };
 enum class Sound { None, Press, Canceled, Sent, Replied, Unreachable };
+enum class SideHint { None, Drill, Wifi };  // 横のボタンを今離すと始まること
 enum class Notice { None, NudgeDone, NudgeTooSoon };
 
 struct Event {
@@ -55,7 +56,9 @@ class Flow {
 
   Screen screen() const { return screen_; }
   bool drill() const { return screen_ == Screen::DrillReady || (event_ && event_->drill); }
-  bool sideHint() const { return sideHint_; }  // 離すと訓練に入る
+  SideHint sideHint() const { return sideHint_; }
+  /** 横のボタンの長押しで、Wi-Fi の設定が求められたら 1 回だけ true */
+  bool takeWifiSetup() { return std::exchange(wifiSetup_, false); }
   /** 点検や再起動をしてはいけない間は true */
   bool busy() const { return screen_ != Screen::Idle; }
   int countdown(int64_t now) const;
@@ -81,7 +84,8 @@ class Flow {
   int64_t shownAt_ = 0, touchedAt_ = 0;
   std::optional<Event> event_;
   int64_t pressedAt_ = -1;  // この起動の中で押した時刻。分からなければ -1
-  bool bigWas_ = false, sideWas_ = false, sideHint_ = false, released_ = false;
+  bool bigWas_ = false, sideWas_ = false, released_ = false, wifiSetup_ = false;
+  SideHint sideHint_ = SideHint::None;
   int64_t holdFrom_ = -1, sideFrom_ = -1;
   int64_t sendingFrom_ = 0, requestAt_ = 0;
   int failures_ = 0;
