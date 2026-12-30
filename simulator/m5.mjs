@@ -9,7 +9,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 
-const COUNTDOWN_SECONDS = 5;
+const COUNTDOWN_SECONDS = 10;
 const RETRY_MIN_MS = 2_000, RETRY_MAX_MS = 30_000;
 const UNREACHABLE_MS = 60_000;
 const POLL_MS = 3_000;
