@@ -163,7 +163,7 @@ install_agent() {
 install_firmware() {
     command -v python3 > /dev/null || die "Python 3 を入れてください"
     local bin=firmware/.venv/bin
-    [ -x "$bin/pio" ] || { python3 -m venv firmware/.venv && "$bin/pip" install -q platformio pyserial intelhex; } || die "開発用の部品を入れられませんでした"
+    [ -x "$bin/pio" ] || { python3 -m venv firmware/.venv && "$bin/pip" install -q platformio==6.2.0 pyserial==3.5 intelhex==2.3.0; } || die "開発用の部品を入れられませんでした"
     if [ "${1:-}" != setup ]; then
         "$bin/pio" run -d firmware -t upload || die "書き込めませんでした"
         sleep 5 # M5 の再起動を待つ
