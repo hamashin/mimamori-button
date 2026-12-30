@@ -1,6 +1,7 @@
 // LINE、管理者用 Webhook、Cloudflare Access の代役を付けて、本物のコアを手元で動かす。
 //   POST /demo/setup                      端末と連絡先を用意し、仮想 M5 と仮想の発信スマホの鍵を返す
 //   POST /demo/reply {"label","number"}   親族グループからの返答をまねる
+//   POST /demo/say {"text"}               親族グループでの発言をまねる (登録番号など)
 //   POST /demo/line  {"down": true}       LINE の障害をまねる
 // 検証は省かない。その場で作った鍵で Access の証明に署名し、本物と同じ検査を通す。
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
@@ -59,6 +60,7 @@ export default {
       return Response.json({ bearer, caller });
     }
     if (url.pathname === "/demo/reply") { const b = (await req.json()) as any; return say(`${b.label} #${b.number}`); }
+    if (url.pathname === "/demo/say") return say(((await req.json()) as any).text);
     if (url.pathname === "/demo/line") { demo.lineDown = !!((await req.json()) as any).down; return Response.json(demo.lineDown); }
 
     const forwarded = new Request(req);

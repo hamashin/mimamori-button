@@ -124,7 +124,7 @@ void View::draw(const State& s, uint32_t now) {
         page(C_GREEN, C_WHITE, {{who, LARGE}, {what, LARGE}, {s.drill ? "本当の緊急は もう一度押す" : "", SMALL}}, s.drill);
         break;
       }
-      case Screen::Closed: page(C_GRAY, C_WHITE, {{"通知は終了しました", SMALL}}, s.drill); break;
+      case Screen::Closed: page(C_GRAY, C_WHITE, {{"通知は終了しました", SMALL}, {"まもなく元の画面に", SMALL}, {"戻ります", SMALL}}, s.drill); break;
       case Screen::DrillReady: page(C_PURPLE, C_WHITE, {{"大きいボタンを", MIDDLE}, {"押してください", MIDDLE}}, true); break;
     }
   }
