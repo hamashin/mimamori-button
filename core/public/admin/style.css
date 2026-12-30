@@ -58,3 +58,4 @@ legend { padding: 0; }
 code { display: block; font: 1rem/1.6 ui-monospace, Menlo, monospace; padding: .75rem; border: 1px dashed var(--line); border-radius: 6px; user-select: all; }
 code.big { font-size: 1.6rem; text-align: center; }
 @media (max-width: 40rem) { .rows > li { grid-template-columns: 1fr; } }
+.qr { display: block; width: min(15rem, 100%); margin: 0.5rem auto; }

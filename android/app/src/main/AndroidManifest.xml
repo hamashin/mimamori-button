@@ -2,6 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <!-- SIM で電話をかけるアプリなので、電話のできない機種には入れない -->
     <uses-feature android:name="android.hardware.telephony" android:required="true" tools:ignore="UnnecessaryRequiredFeature" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <!-- 設定の QR コードを読み取るときだけ使う -->
+    <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
@@ -33,6 +36,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <activity android:name="com.journeyapps.barcodescanner.CaptureActivity" android:screenOrientation="fullSensor" tools:replace="screenOrientation" tools:ignore="DiscouragedApi" />
 
         <!-- 標準の電話アプリになるために必要な、番号入力の画面 -->
         <activity android:name=".DialActivity" android:directBootAware="true" android:exported="true" android:label="@string/dial_title">

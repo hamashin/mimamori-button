@@ -7,8 +7,8 @@ android {
         applicationId = "io.github.mimamori.caller"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
         manifestPlaceholders["cleartext"] = false
     }
     buildTypes {
@@ -26,6 +26,7 @@ android {
 }
 
 dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0") // 設定の QR コードを読み取る。通信はしない
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
 }
