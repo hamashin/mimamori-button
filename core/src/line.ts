@@ -37,8 +37,8 @@ export class LineClient {
   }
 
   /** 応答メッセージ。通数に数えられない。失敗しても通知には影響しないため無視する */
-  async reply(replyToken: string, text: string): Promise<void> {
-    try { await (await this.call("/message/reply", { body: { replyToken, messages: [{ type: "text", text }] } })).body?.cancel(); } catch { /* 無視 */ }
+  async reply(replyToken: string, answer: string | object[]): Promise<void> {
+    try { await (await this.call("/message/reply", { body: { replyToken, messages: typeof answer === "string" ? [{ type: "text", text: answer }] : answer } })).body?.cancel(); } catch { /* 無視 */ }
   }
 
   async memberName(source: LineSource): Promise<string | null> {

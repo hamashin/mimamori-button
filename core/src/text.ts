@@ -59,6 +59,11 @@ export function followupMessage(e: EventText, ackLabel: string, labels: string[]
   return withButtons(`【確認】${quoted(e.device)}の通知 #${e.number} は「${ackLabel}」のままです\n対応できましたか`, labels, e.number);
 }
 
+/** 返答の後に、解決したら終えてもらうための案内 */
+export function resolveMessage(number: number, doneLabel: string): object {
+  return withButtons(`状況が確認できて解決したら「${doneLabel}」を押してください (通知 #${number} を終了します)`, [doneLabel], number);
+}
+
 export function replyText(name: string, label: string): string {
   return `${honorific(shorten(name))}が${label}`;
 }

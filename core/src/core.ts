@@ -7,7 +7,7 @@ import { migrate } from "./migrations";
 import { jstDay, jstDayStart, missingChecks, utcDay, type DeviceRow, checkState } from "./monitor";
 import { Phone, type CallerStatus, type CallJob, type CallReport } from "./phone";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
-import { closedMessage, dateTimeText, followupMessage, stoppedMessage, hookText, quoted, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type AlertKind, type NoticeKind, asksHelp, asksStatus, helpText, statusText } from "./text";
+import { closedMessage, dateTimeText, followupMessage, stoppedMessage, hookText, quoted, resolveMessage, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type AlertKind, type NoticeKind, asksHelp, asksStatus, helpText, statusText } from "./text";
 import type { AgentEvent, BackupRow, BackupV1, CoreDeps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
@@ -370,7 +370,7 @@ export class Core extends DurableObject<Env> {
   }
 
   /** 返答を記録し、再通知を止める。応答すべき文があれば返す */
-  private async recordReply(ev: LineWebhookEvent, source: LineSource, lookup: string, reply: { label: string; number: number }): Promise<string | null> {
+  private async recordReply(ev: LineWebhookEvent, source: LineSource, lookup: string, reply: { label: string; number: number }): Promise<string | object[] | null> {
     // その端末の通知先に登録された相手からの返答だけを受け付ける
     const find = () => this.all<EventRow & { contact_id: string; contact_name: string }>(
       `SELECT e.*, c.id AS contact_id, c.name AS contact_name FROM events e
@@ -394,16 +394,19 @@ export class Core extends DurableObject<Env> {
         "INSERT OR IGNORE INTO replies(webhook_event_id, event_id, contact_id, name, label, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
         ev.webhookEventId, e.id, e.contact_id, name, reply.label, now).toArray();
       if (!added.length) return null; // LINE が同じ返答を送り直した
-      const { followupMinutes, ackLabel } = this.config;
+      const { followupMinutes, ackLabel, doneLabel } = this.config;
+      const done = reply.label === doneLabel;
       // 確認しただけの返答では、対応した人がいるかを後で尋ねる。尋ねる時刻は最初の返答で決め、対応の返答があればやめる
       const next = e.drill || !followupMinutes || reply.label !== ackLabel ? null : e.state === "replied" ? e.next_step_at : now + followupMinutes * MINUTE;
-      this.sql.exec("UPDATE events SET state='replied', ended_at=COALESCE(ended_at, ?), next_step_at=? WHERE id=?", now, next, e.id);
+      this.sql.exec("UPDATE events SET state=?, ended_at=COALESCE(ended_at, ?), next_step_at=? WHERE id=?", done ? "closed" : "replied", now, next, e.id);
       this.cancelPending(e.id);
       const message = shareMessage(textOf(e), replyText(name, reply.label));
       this.share(e.id, message, e.contact_id);
       this.tellHooks(e, "replied", { name, label: reply.label });
+      if (done) this.tellHooks(e, "closed");
       // 返答元のトークには、通数に数えられない応答メッセージで流す
-      return `${message.text}\n${quoted(e.call_name)}にも表示します`;
+      if (done) return `${message.text}\n通知を終了しました。${quoted(e.call_name)}も元の画面に戻ります`;
+      return [{ type: "text", text: `${message.text}\n${quoted(e.call_name)}にも表示します` }, resolveMessage(e.number, doneLabel)];
     });
   }
 

@@ -57,6 +57,42 @@ describe("返答", () => {
     expect(ctx.http.pushes).toHaveLength(0);
   });
 
+  it("返答した後に、解決したら押してもらうボタンを出す", async () => {
+    await pressed();
+    ctx.http.calls = [];
+    await say("向かいます #1", group("G1"));
+    const [reply] = ctx.http.calls.filter((c) => c.url.endsWith("/message/reply"));
+    expect(reply!.body.messages).toHaveLength(2);
+    expect(reply!.body.messages[1].template).toEqual({ type: "buttons", text: "状況が確認できて解決したら「対応しました」を押してください (通知 #1 を終了します)",
+      actions: [{ type: "message", label: "対応しました", text: "対応しました #1" }] });
+  });
+
+  it("「対応しました」で通知を終え、M5 と、ほかのトークにも伝える", async () => {
+    const e = await pressed(["G1", "G2"]);
+    await say("向かいます #1", group("G1", "U1"));
+    await at(1);
+    ctx.http.calls = [];
+    await say("対応しました #1", group("G1", "U2"));
+    expect(answers()).toEqual(["花子さんが対応しました\n(「お母さん」の通知 #1)\n通知を終了しました。「お母さん」も元の画面に戻ります"]);
+    expect(ctx.http.calls.find((c) => c.url.endsWith("/message/reply"))!.body.messages).toHaveLength(1);
+    const v = await e.view();
+    expect([v.state, v.replies.length]).toEqual(["closed", 2]);
+    await at(60);
+    expect(ctx.http.pushes.map((p) => p.body.messages[0].text)).toEqual(["花子さんが対応しました\n(「お母さん」の通知 #1)"]);
+    await say("向かいます #1", group("G1"));
+    expect(answers().at(-1)).toBe("この通知は終了しています");
+    expect((await e.view()).state).toBe("closed");
+  });
+
+  it("最初の返答が「対応しました」でも、再通知を止めて終える", async () => {
+    const e = await pressed();
+    await say("対応しました #1", group("G1"));
+    ctx.http.calls = [];
+    await at(120);
+    expect((await e.view()).state).toBe("closed");
+    expect(ctx.http.calls).toHaveLength(0);
+  });
+
   it("返答後は再通知しない", async () => {
     await pressed(["G1"], ["G2"]);
     await say("向かいます #1", group("G1"));
