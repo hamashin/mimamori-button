@@ -1,39 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 591" width="1080" height="591" font-family="Hiragino Sans, Noto Sans JP, sans-serif" role="img" aria-label="M5 の画面イメージ"><rect width="100%" height="100%" fill="#f3f4f6"/>
-<text x="24" y="34" font-size="16" font-weight="600" fill="#111827">1. 待機</text><rect x="24" y="44" width="240" height="135" rx="6" fill="#111827"/>
-<text x="144.0" y="94.5" text-anchor="middle" font-size="50" font-weight="700" fill="#fff">21:14</text>
-<text x="144.0" y="137.6" text-anchor="middle" font-size="28" font-weight="700" fill="#fff">緊急ボタン</text>
-<text x="144.0" y="169.0" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">つながっています</text>
-<text x="288" y="34" font-size="16" font-weight="600" fill="#111827">2. 押した直後</text><rect x="288" y="44" width="240" height="135" rx="6" fill="#b45309"/>
-<text x="408.0" y="99.1" text-anchor="middle" font-size="60" font-weight="700" fill="#fff">10</text>
-<text x="408.0" y="140.1" text-anchor="middle" font-size="24" font-weight="700" fill="#fff">秒後に送ります</text>
-<text x="408.0" y="172.7" text-anchor="middle" font-size="20" font-weight="700" fill="#fff">取り消しは2秒長押し</text>
-<text x="552" y="34" font-size="16" font-weight="600" fill="#111827">3. 取り消し</text><rect x="552" y="44" width="240" height="135" rx="6" fill="#374151"/>
-<text x="672.0" y="107.8" text-anchor="middle" font-size="30" font-weight="700" fill="#fff">取り消しました</text>
-<text x="672.0" y="138.6" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">誰にも送っていません</text>
-<text x="816" y="34" font-size="16" font-weight="600" fill="#111827">4. 送信中</text><rect x="816" y="44" width="240" height="135" rx="6" fill="#1d4ed8"/>
-<text x="936.0" y="107.3" text-anchor="middle" font-size="30" font-weight="700" fill="#fff">送っています</text>
-<text x="936.0" y="139.0" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">そのままお待ちください</text>
-<text x="24" y="223" font-size="16" font-weight="600" fill="#111827">5. 通知済み</text><rect x="24" y="233" width="240" height="135" rx="6" fill="#15803d"/>
-<text x="144.0" y="282.2" text-anchor="middle" font-size="34" font-weight="700" fill="#fff">送りました</text>
-<text x="144.0" y="315.3" text-anchor="middle" font-size="19" font-weight="700" fill="#fff">12月26日 21:14</text>
-<text x="144.0" y="345.5" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">返事を待っています</text>
-<text x="288" y="223" font-size="16" font-weight="600" fill="#111827">6. 返答あり</text><rect x="288" y="233" width="240" height="135" rx="6" fill="#fde047"/>
-<text x="408.0" y="283.6" text-anchor="middle" font-size="28" font-weight="700" fill="#111">太郎さんが</text>
-<text x="408.0" y="335.6" text-anchor="middle" font-size="42" font-weight="700" fill="#111">向かいます</text>
-<text x="552" y="223" font-size="16" font-weight="600" fill="#111827">7. つながらない</text><rect x="552" y="233" width="240" height="135" rx="6" fill="#b91c1c"/>
-<text x="672.0" y="282.3" text-anchor="middle" font-size="30" font-weight="700" fill="#fff">つながりません</text>
-<text x="672.0" y="314.0" text-anchor="middle" font-size="18" font-weight="700" fill="#fff">電話を使ってください</text>
-<text x="672.0" y="342.3" text-anchor="middle" font-size="16" font-weight="700" fill="#fff">送り直しています</text>
-<text x="816" y="223" font-size="16" font-weight="600" fill="#111827">8. 点検の失敗</text><rect x="816" y="233" width="240" height="135" rx="6" fill="#7c2d12"/>
-<text x="936.0" y="281.0" text-anchor="middle" font-size="25" font-weight="700" fill="#fff">通信できません</text>
-<text x="936.0" y="311.1" text-anchor="middle" font-size="17" font-weight="700" fill="#fff">家族に電話してください</text>
-<text x="936.0" y="339.3" text-anchor="middle" font-size="16" font-weight="700" fill="#fff">ボタンで音を止める</text>
-<text x="24" y="412" font-size="16" font-weight="600" fill="#111827">9. 訓練モード</text><rect x="24" y="422" width="240" height="135" rx="6" fill="#6b21a8"/>
-<text x="144.0" y="469.9" text-anchor="middle" font-size="40" font-weight="700" fill="#fff">訓練</text>
-<text x="144.0" y="506.4" text-anchor="middle" font-size="22" font-weight="700" fill="#fff">大きいボタンを</text>
-<text x="144.0" y="540.4" text-anchor="middle" font-size="22" font-weight="700" fill="#fff">押してください</text>
-<text x="288" y="412" font-size="16" font-weight="600" fill="#111827">10. 訓練の送信後</text><rect x="288" y="422" width="240" height="135" rx="6" fill="#6b21a8"/>
-<text x="408.0" y="464.9" text-anchor="middle" font-size="26" font-weight="700" fill="#fff">訓練を送りました</text>
-<text x="408.0" y="499.4" text-anchor="middle" font-size="22" font-weight="700" fill="#fff">本当の緊急は</text>
-<text x="408.0" y="533.4" text-anchor="middle" font-size="22" font-weight="700" fill="#fff">もう一度押す</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 585" width="1080" height="585" font-family="Hiragino Sans, Noto Sans JP, sans-serif" role="img" aria-label="M5 の画面の一覧"><rect width="100%" height="100%" fill="#f3f4f6"/>
+<text x="24" y="34" font-size="16" font-weight="600" fill="#111827">1. 普段</text><rect x="24" y="44" width="240" height="135" fill="#111827"/>
+<text x="144" y="94.8" font-size="45.1" font-weight="600" text-anchor="middle" fill="#fff">21:14</text>
+<text x="144" y="138.5" font-size="33.8" font-weight="600" text-anchor="middle" fill="#fff">緊急ボタン</text>
+<text x="144" y="166.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">つながっています</text>
+<text x="288" y="34" font-size="16" font-weight="600" fill="#111827">2. 押した直後</text><rect x="288" y="44" width="240" height="135" fill="#B91C1C"/>
+<text x="408" y="98.8" font-size="45.1" font-weight="600" text-anchor="middle" fill="#fff">10</text>
+<text x="408" y="135.6" font-size="26.3" font-weight="600" text-anchor="middle" fill="#fff">秒後に送ります</text>
+<text x="408" y="162.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">取り消しは2秒長押し</text>
+<text x="552" y="34" font-size="16" font-weight="600" fill="#111827">3. 取り消した</text><rect x="552" y="44" width="240" height="135" fill="#374151"/>
+<text x="672" y="110.0" font-size="30.1" font-weight="600" text-anchor="middle" fill="#fff">取り消しました</text>
+<text x="672" y="137.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">誰にも送っていません</text>
+<text x="816" y="34" font-size="16" font-weight="600" fill="#111827">4. 送信中</text><rect x="816" y="44" width="240" height="135" fill="#1D4ED8"/>
+<text x="936" y="111.5" font-size="33.8" font-weight="600" text-anchor="middle" fill="#fff">送っています</text>
+<text x="936" y="139.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">そのままお待ちください</text>
+<text x="24" y="221" font-size="16" font-weight="600" fill="#111827">5. 届いた</text><rect x="24" y="231" width="240" height="135" fill="#166534"/>
+<text x="144" y="285.5" font-size="33.8" font-weight="600" text-anchor="middle" fill="#fff">送りました</text>
+<text x="144" y="313.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">12月26日 21:14</text>
+<text x="144" y="339.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">返事を待っています</text>
+<text x="288" y="221" font-size="16" font-weight="600" fill="#111827">6. 家族の返事</text><rect x="288" y="231" width="240" height="135" fill="#166534"/>
+<text x="408" y="290.5" font-size="33.8" font-weight="600" text-anchor="middle" fill="#fff">太郎さんが</text>
+<text x="408" y="332.5" font-size="33.8" font-weight="600" text-anchor="middle" fill="#fff">向かいます</text>
+<text x="552" y="221" font-size="16" font-weight="600" fill="#111827">7. 終わった</text><rect x="552" y="231" width="240" height="135" fill="#374151"/>
+<text x="672" y="279.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">通知は終了しました</text>
+<text x="672" y="305.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">まもなく元の画面に</text>
+<text x="672" y="331.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">戻ります</text>
+<text x="816" y="221" font-size="16" font-weight="600" fill="#111827">8. 届かない</text><rect x="816" y="231" width="240" height="135" fill="#FACC15"/>
+<text x="936" y="284.0" font-size="30.1" font-weight="600" text-anchor="middle" fill="#111827">つながりません</text>
+<text x="936" y="311.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#111827">電話を使ってください</text>
+<text x="936" y="337.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#111827">送り直しています</text>
+<text x="24" y="408" font-size="16" font-weight="600" fill="#111827">9. 点検の失敗</text><rect x="24" y="418" width="240" height="135" fill="#FACC15"/>
+<text x="144" y="471.0" font-size="30.1" font-weight="600" text-anchor="middle" fill="#111827">通信できません</text>
+<text x="144" y="498.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#111827">家族に電話してください</text>
+<text x="144" y="524.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#111827">ボタンで音を止める</text>
+<text x="288" y="408" font-size="16" font-weight="600" fill="#111827">10. 訓練の準備</text><rect x="288" y="418" width="240" height="135" fill="#6D28D9"/>
+<rect x="288" y="418" width="240" height="24" fill="#6D28D9"/><text x="408" y="437" font-size="18" text-anchor="middle" fill="#fff">訓練</text>
+<text x="408" y="490.6" font-size="26.3" font-weight="600" text-anchor="middle" fill="#fff">大きいボタンを</text>
+<text x="408" y="524.6" font-size="26.3" font-weight="600" text-anchor="middle" fill="#fff">押してください</text>
+<text x="552" y="408" font-size="16" font-weight="600" fill="#111827">11. 訓練を送った</text><rect x="552" y="418" width="240" height="135" fill="#166534"/>
+<rect x="552" y="418" width="240" height="24" fill="#6D28D9"/><text x="672" y="437" font-size="18" text-anchor="middle" fill="#fff">訓練</text>
+<text x="672" y="477.6" font-size="26.3" font-weight="600" text-anchor="middle" fill="#fff">訓練を送りました</text>
+<text x="672" y="504.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">本当の緊急は</text>
+<text x="672" y="537.6" font-size="26.3" font-weight="600" text-anchor="middle" fill="#fff">もう一度押す</text>
+<text x="816" y="408" font-size="16" font-weight="600" fill="#111827">12. 最初の設定の前</text><rect x="816" y="418" width="240" height="135" fill="#374151"/>
+<text x="936" y="469.6" font-size="26.3" font-weight="600" text-anchor="middle" fill="#fff">設定が必要です</text>
+<text x="936" y="496.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">USB でパソコンに</text>
+<text x="936" y="522.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">つないでください</text></svg>
