@@ -5,7 +5,7 @@
 
 namespace {
 constexpr char SPACE[] = "mimamori";
-constexpr int VOLUME_DEFAULT = 200, WIFI_MAX = 3;
+constexpr int VOLUME_DEFAULT = 200;
 
 std::string read(const char* key) {
   Preferences p;
@@ -21,7 +21,7 @@ void write(const char* key, const std::string& value) {
   p.end();
 }
 const char* wifiError(JsonArrayConst wifi) {
-  if (wifi.size() < 1 || wifi.size() > WIFI_MAX) return "Wi-Fi は 1 から 3 件です";
+  if (wifi.size() < 1 || wifi.size() > mimamori::WIFI_MAX) return "Wi-Fi は 1 から 3 件です";
   for (JsonObjectConst w : wifi) if (std::string(w["ssid"] | "").empty()) return "Wi-Fi の名前が空です";
   return nullptr;
 }
@@ -68,6 +68,22 @@ const char* Settings::applyWifi(const std::string& json) {
   write("config", text);
   return read("config") == text ? nullptr : "保存できませんでした";
 }
+
+const char* Settings::addWifi(const mimamori::Wifi& wifi, bool keep) {
+  const auto config = network();
+  JsonDocument d;
+  for (const auto& [ssid, password] : mimamori::mergeWifi(config ? config->wifi : mimamori::WifiList{}, wifi, keep)) {
+    const auto o = d.add<JsonObject>();
+    o["ssid"] = ssid;
+    o["password"] = password;
+  }
+  std::string text;
+  serializeJson(d, text);
+  return applyWifi(text);
+}
+
+bool Settings::portal() const { return !read("portal").empty(); }
+void Settings::setPortal(bool value) { if (value != portal()) write("portal", value ? "1" : ""); }
 
 void Settings::save(const mimamori::Event& e) {
   JsonDocument d;

@@ -7,7 +7,7 @@ namespace {
 constexpr int64_t SECOND = 1000, MINUTE = 60 * SECOND;
 constexpr int64_t COUNTDOWN = 10 * SECOND;
 constexpr int64_t CANCEL_HOLD = 2 * SECOND;
-constexpr int64_t DRILL_HOLD = 3 * SECOND, DRILL_HOLD_MAX = 10 * SECOND;
+constexpr int64_t DRILL_HOLD = 3 * SECOND, WIFI_HOLD = 10 * SECOND;
 constexpr int64_t DRILL_IDLE = 3 * MINUTE;
 constexpr int64_t UNREACHABLE = 60 * SECOND;
 constexpr int64_t RETRY_MIN = 2 * SECOND, RETRY_MAX = 30 * SECOND;
@@ -100,12 +100,17 @@ void Flow::sideButton(const Input& in) {
   if (pressed) sideFrom_ = in.now;
   const int64_t held = sideFrom_ < 0 ? 0 : in.now - sideFrom_;
   const bool allowed = !waiting() && screen_ != Screen::Countdown && screen_ != Screen::DrillReady;
-  sideHint_ = in.side && allowed && held >= DRILL_HOLD && held < DRILL_HOLD_MAX;
+  // つながらないときこそ Wi-Fi を直したいので、送り直しの間も認める。通知は保存してあり、設定の後に続きから送る
+  const bool wifiAllowed = screen_ == Screen::Idle || screen_ == Screen::Unreachable;
+  const SideHint action = held >= WIFI_HOLD ? (wifiAllowed ? SideHint::Wifi : SideHint::None) : held >= DRILL_HOLD && allowed ? SideHint::Drill : SideHint::None;
+  sideHint_ = in.side ? action : SideHint::None;
   if (!released || sideFrom_ < 0) return;
   sideFrom_ = -1;
   if (screen_ == Screen::DrillReady) {
     finish(in.now);
-  } else if (allowed && held >= DRILL_HOLD && held < DRILL_HOLD_MAX) {
+  } else if (action == SideHint::Wifi) {
+    wifiSetup_ = true;
+  } else if (action == SideHint::Drill) {
     event_.reset();
     touchedAt_ = in.now;
     show(Screen::DrillReady, in.now);

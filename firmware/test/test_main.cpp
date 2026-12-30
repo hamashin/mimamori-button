@@ -2,6 +2,7 @@
 #include <vector>
 #include "checker.h"
 #include "flow.h"
+#include "wifi_list.h"
 using namespace mimamori;
 
 static int failures = 0;
@@ -115,6 +116,32 @@ int main() {
     CHECK(s.creates.size() == 1 && s.creates[0].event.drill); CHECK(s.flow.screen() == Screen::Sent); s.run(181'000); CHECK(s.flow.screen() == Screen::Idle); CHECK(!s.flow.drill());
   });
   test("横ボタンを短く押しても、10 秒以上押しても訓練に入らない", [] { Sim s; s.side = true; s.run(1000); s.side = false; s.run(200); CHECK(s.flow.screen() == Screen::Idle); s.side = true; s.run(10'500); s.side = false; s.run(200); CHECK(s.flow.screen() == Screen::Idle); });
+  test("横ボタンを 10 秒以上押して離すと、Wi-Fi の設定に入る。押している間は離すと入ると示す", [] {
+    Sim s; s.side = true; s.run(3500); CHECK(s.flow.sideHint() == SideHint::Drill); s.run(7000); CHECK(s.flow.sideHint() == SideHint::Wifi); CHECK(!s.flow.takeWifiSetup());
+    s.side = false; s.run(200); CHECK(s.flow.sideHint() == SideHint::None); CHECK(s.flow.takeWifiSetup()); CHECK(!s.flow.takeWifiSetup());
+    Sim d; d.enterDrill(); CHECK(!d.flow.takeWifiSetup());
+  });
+  test("Wi-Fi の設定には、つながらない通知が残っていても入れるが、カウントダウンや返事待ちの間は入れない", [] {
+    auto hold = [](Sim& s) { s.side = true; s.run(10'500); s.side = false; s.run(200); return s.flow.takeWifiSetup(); };
+    Sim down; down.createStatus = 0; down.tap(); down.run(90'000); CHECK(down.flow.screen() == Screen::Unreachable); CHECK(hold(down)); CHECK(down.store.saved);
+    Sim sent; sent.tap(); sent.run(13'000); CHECK(sent.flow.screen() == Screen::Sent); CHECK(!hold(sent));
+    Sim count; count.side = true; count.run(10'000); count.big = true; count.run(200); count.side = false; count.run(200); CHECK(!count.flow.takeWifiSetup());
+  });
+  test("新しい Wi-Fi は先頭に入り、残すと選んだときだけ前の登録が続く。同じ名前は入れ替え、3 件まで", [] {
+    const WifiList old{{"a", "1"}, {"b", "2"}, {"c", "3"}};
+    CHECK((mergeWifi(old, {"n", "9"}, false) == WifiList{{"n", "9"}}));
+    CHECK((mergeWifi(old, {"n", "9"}, true) == WifiList{{"n", "9"}, {"a", "1"}, {"b", "2"}}));
+    CHECK((mergeWifi(old, {"b", "9"}, true) == WifiList{{"b", "9"}, {"a", "1"}, {"c", "3"}}));
+  });
+  test("Wi-Fi の QR コードは、記号を区別できる形にする", [] {
+    CHECK(wifiQr("mimamori-1", "abc") == "WIFI:T:WPA;S:mimamori-1;P:abc;;");
+    CHECK(wifiQr("a;b", "c:\\,\"") == "WIFI:T:WPA;S:a\\;b;P:c\\:\\\\\\,\\\";;");
+  });
+  test("Wi-Fi の入力の誤りを見つける。パスワードなしの Wi-Fi は認める", [] {
+    CHECK(!wifiInputError({"home", "12345678"})); CHECK(!wifiInputError({"open", ""})); CHECK(!wifiInputError({std::string(32, 'a'), std::string(63, 'b')}));
+    CHECK(wifiInputError({"", "12345678"})); CHECK(wifiInputError({std::string(33, 'a'), "12345678"}));
+    CHECK(wifiInputError({"home", "1234567"})); CHECK(wifiInputError({"home", std::string(65, 'b')}));
+  });
   test("訓練は 3 分操作がなければ戻る", [] { Sim s; s.enterDrill(); s.run(181'000); CHECK(s.flow.screen() == Screen::Idle); });
   test("訓練の送信後に押すと、本番のカウントダウンになる", [] { Sim s; s.enterDrill(); s.tap(); s.run(13000); s.tap(); CHECK(!s.flow.drill()); CHECK(s.store.saved); s.run(11000); CHECK(s.creates.size() == 2 && !s.creates[1].event.drill); });
   test("訓練が届かない間も、押せばすぐ本番になる", [] { Sim s; s.createStatus = 0; s.enterDrill(); s.tap(); s.run(13000); CHECK(s.flow.screen() == Screen::Sending); s.tap(); CHECK(s.flow.screen() == Screen::Countdown); CHECK(!s.flow.drill()); });

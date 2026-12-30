@@ -3,8 +3,10 @@
 #include <esp_random.h>
 #include <esp_timer.h>
 #include <sys/time.h>
+#include <memory>
 #include "checker.h"
 #include "net.h"
+#include "portal.h"
 #include "settings.h"
 #include "view.h"
 
@@ -75,8 +77,13 @@ class App {
     const auto network = settings_.network();
     configured_ = network.has_value();
     if (!configured_) return;
-    net::begin(*network);
     flow_.setSilent(!settings_.pressSound());
+    if (settings_.portal()) {
+      settings_.setPortal(false);  // 途中で電源を入れ直せば、いつもの状態に戻る
+      portal_ = std::make_unique<Portal>(now());
+      return;
+    }
+    net::begin(*network);
     flow_.boot(settings_.pending(), now());
   }
 
@@ -88,13 +95,46 @@ class App {
       powerRetryAt_ = t + POWER_RETRY_MS;
       powerLocked_ = lockPowerButton();
     }
-    if (configured_) work(t, epoch);
+    if (portal_) setUpWifi(t, epoch);
+    else if (configured_) work(t, epoch);
     draw(t, epoch);
     delay(10);
   }
 
  private:
   static int64_t now() { return esp_timer_get_time() / 1000; }
+
+  /** スマホからの Wi-Fi 設定。設定中でも、大きいボタンを押せばすぐに緊急の操作へ移る */
+  void setUpWifi(int64_t t, int64_t epoch) {
+    const bool unsent = settings_.pending().has_value();
+    if (M5.BtnB.wasReleased() || portal_->idle(t) || (unsent && M5.BtnA.wasPressed())) ESP.restart();  // 送り終えていない通知は、起動後に続きから送る
+    if (!unsent || flow_.busy()) flow_.tick({t, M5.BtnA.isPressed(), false, epoch});
+    if (flow_.busy()) {
+      portal_.reset();
+      net::begin(*settings_.network());
+      return;
+    }
+    portal_->tick(t);
+    if (portal_->step() != Portal::Step::Connected) return;
+    if (!wifiSaved_) {
+      wifiSaved_ = true;
+      wifiError_ = settings_.addWifi(portal_->choice().wifi, portal_->choice().keep);
+    }
+    if (t - portal_->since() > TOAST_MS) ESP.restart();
+  }
+
+  void guideWifi(View::State& s) const {
+    if (!portal_) return;
+    s.qr = portal_->qr();
+    switch (portal_->step()) {
+      case Portal::Step::Preparing: s.guide = {"Wi-Fi の設定", "準備しています"}; break;
+      case Portal::Step::Join: s.guide = {"スマホの", "カメラで", "読み取る", "(1/2)"}; break;
+      case Portal::Step::Open: s.guide = {"スマホで", "設定する", "開かない時", "読み取る"}; break;
+      case Portal::Step::Trying: s.guide = {"つないでいます", "お待ちください"}; break;
+      case Portal::Step::Failed: s.guide = {"つながりません", "名前とパスワードを", "確かめてください"}; break;
+      case Portal::Step::Connected: s.guide = {wifiError_ ? "保存できません" : "つながりました", wifiError_ ? wifiError_ : "設定を保存しました"}; break;
+    }
+  }
 
   void work(int64_t t, int64_t epoch) {
     Clock clock{t};
@@ -124,6 +164,10 @@ class App {
       settings_.setRestarted(true);
       ESP.restart();
     }
+    if (flow_.takeWifiSetup()) {
+      settings_.setPortal(true);
+      ESP.restart();
+    }
     if (net::stuck()) ESP.restart();  // 送り終えていない通知は保存してあり、起動後に続きから送る
 
     view_.play(flow_.takeSound());
@@ -148,6 +192,7 @@ class App {
     s.pressedAt = jst(flow_.pressedEpochMs(), "%m月%d日 %H:%M");
     s.reply = flow_.replyText();
     s.toast = toast_;
+    guideWifi(s);
     view_.draw(s, t);
   }
 
@@ -182,6 +227,9 @@ class App {
   Flow flow_{settings_, newId};
   Checker checker_{settings_.restarted()};
   bool configured_ = false, sending_ = false, checked_ = false, powerLocked_ = false;
+  std::unique_ptr<Portal> portal_;  // Wi-Fi の設定中だけある
+  bool wifiSaved_ = false;
+  const char* wifiError_ = nullptr;
   int64_t powerRetryAt_ = POWER_RETRY_MS;
   std::string toast_, line_;
   int64_t toastUntil_ = 0;

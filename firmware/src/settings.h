@@ -3,6 +3,7 @@
 #include <optional>
 #include "flow.h"
 #include "net.h"
+#include "wifi_list.h"
 
 class Settings : public mimamori::Store {
  public:
@@ -13,6 +14,12 @@ class Settings : public mimamori::Store {
   const char* apply(const std::string& json);
   /** 鍵などは残し、Wi-Fi だけを入れ替える。渡す先の家で、鍵を持たずに変えられる */
   const char* applyWifi(const std::string& json);
+  /** つながることを確かめた Wi-Fi を登録する。keep なら前の登録も残す */
+  const char* addWifi(const mimamori::Wifi& wifi, bool keep);
+
+  /** 次の起動で、スマホからの Wi-Fi 設定に入るか */
+  bool portal() const;
+  void setPortal(bool value);
 
   void save(const mimamori::Event& event) override;
   void clear() override;
