@@ -97,8 +97,10 @@ export function parseReply(text: string, labels: string[]): { label: string; num
 export const asksHelp = (text: string): boolean =>
   /^(?:ヘルプ|へるぷ|help|使い方|使いかた|コマンド)(?:は|を教えて)?[？?]?$/i.test(text.trim()) || /^[^\s#＃]{1,20}\s*[#＃]\s*[\d０-９]*$/.test(text.trim());
 
-export const helpText = (labels: string[]): string => ["使える言葉", "・状態 … 端末の最後の点検の結果", "・ヘルプ … この案内", "",
-  "通知への返答 (番号は通知の # の数字)", ...labels.map((l) => `・${l} #12`)].join("\n");
+export const helpText = (labels: string[], callerNumbers: string[] = []): string => ["使える言葉", "・状態 … 端末の最後の点検の結果", "・ヘルプ … この案内", "",
+  "通知への返答 (番号は通知の # の数字)", ...labels.map((l) => `・${l} #12`),
+  ...(callerNumbers.length ? ["", "緊急のとき、次の番号から電話がかかることがあります。「見守り 緊急」の名前で電話帳に登録してください",
+    ...callerNumbers.map((n) => n.replace(/^(0\d0)(\d{4})(\d{4})$/, "$1-$2-$3"))] : [])].join("\n");
 
 /** 「状態」「接続状況を教えて」など、端末の状態を尋ねる発言か。雑談に反応しないよう、全体が一致したときだけ */
 export const asksStatus = (text: string): boolean =>

@@ -101,10 +101,15 @@ function editDialog(kind, item) {
 function callerDialog(caller) {
   const [name, enabled] = [field("名前", caller.name), check("使う", caller.enabled)];
   const due = h("input", { type: "date", value: caller.sim_due ?? "" });
+  const number = h("input", { type: "tel", maxLength: 50, placeholder: caller.last4 ? `登録済み (末尾 ${caller.last4})。変えるときだけ入力` : "090-0000-0000" });
+  const clear = caller.last4 ? check("登録した番号を消す", false) : null;
   openDialog({
     title: `「${caller.name}」の変更`, ok: "保存",
-    body: [name.el, enabled.el, h("label", {}, "SIM の次の手続きの日 (なければ空)", due), h("p", { className: "sub" }, "使わないと止まる SIM のために、期限の前に管理者へ知らせます。"), deleteButton("callers", caller)].filter(Boolean),
-    onOk: () => api(`/callers/${caller.id}`, "PATCH", { name: name.input.value, enabled: enabled.input.checked, sim_due: due.value || null }).then(() => null),
+    body: [name.el, enabled.el, h("label", {}, "このスマホの電話番号 (なければ空)", number), clear?.el,
+      h("p", { className: "sub" }, "家族が LINE で「ヘルプ」と送ったときに、電話帳に登録してもらう番号として表示します。通知先のグループの全員に見えます。"),
+      h("label", {}, "SIM の次の手続きの日 (なければ空)", due), h("p", { className: "sub" }, "使わないと止まる SIM のために、期限の前に管理者へ知らせます。"), deleteButton("callers", caller)].filter(Boolean),
+    onOk: () => api(`/callers/${caller.id}`, "PATCH", { name: name.input.value, enabled: enabled.input.checked, sim_due: due.value || null,
+      ...(clear?.input.checked ? { number: null } : number.value.trim() && { number: number.value }) }).then(() => null),
   });
 }
 
@@ -366,6 +371,7 @@ function render(s) {
 
   $("callers").replaceChildren(...(s.callers.length ? s.callers.map((c) => h("li", { className: c.enabled ? "" : "off" },
     h("div", {}, h("strong", {}, c.name), h("p", { className: "sub" }, `最後の接続: ${when(c.last_seen_at)}${c.status ? `、電池 ${c.status.battery}%${c.status.charging ? " (充電中)" : ""}、${c.status.in_service ? "電波あり" : "圏外"}` : ""}`),
+      h("p", { className: "sub" }, c.last4 ? `電話番号: 末尾 ${c.last4} (「ヘルプ」に表示)` : "電話番号が未登録です。「変更」で入れると「ヘルプ」に表示します"),
       c.sim_due && h("p", { className: "sub" }, `SIM の次の手続き: ${c.sim_due}`)),
     h("div", { className: "actions" }, button("変更", () => callerDialog(c))))) : [empty("発信スマホはまだありません。")]));
 

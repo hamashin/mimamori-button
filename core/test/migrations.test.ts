@@ -10,8 +10,8 @@ const tables = (sql: SqlStorage) =>
 it("移行は 2 回実行しても同じ版になる", async () => {
   const { stub } = await setupCore();
   await runInDurableObject(stub, (_c, state) => {
-    expect(migrate(state.storage)).toBe(6);
-    expect(migrate(state.storage)).toBe(6);
+    expect(migrate(state.storage)).toBe(7);
+    expect(migrate(state.storage)).toBe(7);
     expect(tables(state.storage.sql)).toEqual(expect.arrayContaining(["devices", "events", "deliveries", "replies", "notices"]));
   });
 });

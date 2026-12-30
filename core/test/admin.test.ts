@@ -200,10 +200,14 @@ describe("電話の設定", () => {
     expect((await admin(`/phones/${phone.id}`, { monthly: true }, "PATCH")).status).toBe(200);
     expect((await admin(`/callers/${caller.id}`, { sim_due: "2037-02-28" }, "PATCH")).status).toBe(200);
     for (const sim_due of ["2037-02-30", "明日", 5]) expect((await admin(`/callers/${caller.id}`, { sim_due }, "PATCH")).status).toBe(400);
+    expect((await admin(`/callers/${caller.id}`, { number: "090-0000-5678" }, "PATCH")).status).toBe(200);
+    for (const number of ["110", "", 5]) expect((await admin(`/callers/${caller.id}`, { number }, "PATCH")).status).toBe(400);
+    expect((await admin(`/phones/${phone.id}`, { number: "09000005678" }, "PATCH")).status).toBe(400);
 
     const s = await state();
     expect(s.phones).toEqual([{ id: phone.id, name: "太郎", enabled: true, monthly: true, last4: "1234" }]);
-    expect(s.callers[0]).toMatchObject({ name: "発信スマホ", sim_due: "2037-02-28", last_seen_at: null });
+    expect(s.callers[0]).toMatchObject({ name: "発信スマホ", sim_due: "2037-02-28", last_seen_at: null, last4: "5678" });
+    expect(JSON.stringify(s)).not.toContain("0000567");
     expect(s.devices[0].phones).toEqual([phone.id]);
     expect(s.phone_tests).toHaveLength(1);
     expect(JSON.stringify(s)).not.toContain("0000123");

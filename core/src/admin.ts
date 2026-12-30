@@ -46,6 +46,7 @@ function parsePatch(b: any, allowed: readonly string[]): AdminPatch | null {
   if ("press_sound" in b) { if (typeof b.press_sound !== "boolean") return null; patch.press_sound = b.press_sound; }
   if ("monthly" in b) { if (typeof b.monthly !== "boolean") return null; patch.monthly = b.monthly; }
   if ("sim_due" in b) { if (b.sim_due !== null && !isDate(b.sim_due)) return null; patch.sim_due = b.sim_due; }
+  if ("number" in b) { if (b.number !== null && (typeof b.number !== "string" || b.number.length > NAME_MAX)) return null; patch.number = b.number; }
   return patch;
 }
 
@@ -77,7 +78,7 @@ admin.put("/api/devices/:id/phones", async (c) => {
   return Array.isArray(b) && b.every((id) => typeof id === "string") ? respond(c, await coreStub(c.env).setPhoneRoutes(c.req.param("id"), b)) : invalid(c);
 });
 for (const [table, allowed] of [["devices", ["name", "enabled", "press_sound"]], ["agents", ["name", "enabled"]], ["contacts", ["name", "enabled"]],
-  ["callers", ["name", "enabled", "sim_due"]], ["phones", ["name", "enabled", "monthly"]]] as const) {
+  ["callers", ["name", "enabled", "sim_due", "number"]], ["phones", ["name", "enabled", "monthly"]]] as const) {
   admin.patch(`/api/${table}/:id`, async (c) => {
     const patch = parsePatch(await body(c), allowed);
     return patch ? respond(c, await coreStub(c.env).adminPatch(table, c.req.param("id"), patch)) : invalid(c);

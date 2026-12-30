@@ -231,6 +231,18 @@ describe("使い方の案内", () => {
     expect(answers()).toEqual([HELP]);
   });
 
+  it("発信スマホの番号があれば、電話帳への登録を頼む。使わないスマホの番号は出さない", async () => {
+    await seedHome(ctx, ["G1"]);
+    const [a, b] = [await ctx.stub.createCaller("発信スマホ"), await ctx.stub.createCaller("前のスマホ")];
+    expect(await ctx.stub.adminPatch("callers", a.id, { number: "０９０ 0000 0001" })).toBe("ok");
+    await ctx.stub.adminPatch("callers", b.id, { number: "09000000002", enabled: false });
+    await say("ヘルプ", group("G1"));
+    await ctx.stub.adminPatch("callers", a.id, { number: null });
+    await say("ヘルプ", group("G1"));
+    await say("ヘルプ", group("G404"));
+    expect(answers()).toEqual([`${HELP}\n\n緊急のとき、次の番号から電話がかかることがあります。「見守り 緊急」の名前で電話帳に登録してください\n090-0000-0001`, HELP]);
+  });
+
   it("グループの雑談には返さない", async () => {
     await seedHome(ctx, ["G1"]);
     for (const t of ["今日は寒いね", "確認しました", "向かいます", "ヘルプの人が来る", "使い方が分からない", "登録しておいて", "1番 #桜"]) await say(t, group("G1"));

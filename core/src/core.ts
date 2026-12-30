@@ -40,7 +40,7 @@ export interface CreateEventInput { event_id: string; pressed_at: number | null;
 
 export interface CheckInput { firmware: string; rssi: number; battery: number | null }
 export interface CheckResult { ok: true; line_ok: boolean; server_time: string; press_sound: boolean }
-export interface AdminPatch { name?: string; enabled?: boolean; press_sound?: boolean; monthly?: boolean; sim_due?: string | null }
+export interface AdminPatch { name?: string; enabled?: boolean; press_sound?: boolean; monthly?: boolean; sim_due?: string | null; number?: string | null }
 export interface RouteInput { contact_id: string; tier: Tier }
 export type AdminTable = "devices" | "agents" | "contacts" | "callers" | "phones";
 export type DeleteResult = "ok" | "not_found" | "in_use";
@@ -334,7 +334,7 @@ export class Core extends DurableObject<Env> {
         : reply ? await this.recordReply(ev, ev.source, lookup, reply)
         : asksStatus(text) ? this.deviceStatus(lookup)
         : /^登録[\s\d]*$/.test(text.trim()) ? "「登録 12345678」のように、管理画面に出た 8 桁の番号を付けて送ってください"
-        : said ? this.help(lookup, text, ev.source.type === "user" || !!me) : null;
+        : said ? await this.help(lookup, text, ev.source.type === "user" || !!me) : null;
       if (answer && ev.replyToken) await this.line.reply(ev.replyToken, answer);
     }
     await this.reschedule();
@@ -345,14 +345,18 @@ export class Core extends DurableObject<Env> {
   }
 
   /** 分からない文への案内。登録していない相手には返さない。グループでは雑談を邪魔しないよう、尋ねられたときと書き間違いにだけ返す */
-  private help(lookup: string, text: string, addressed: boolean): string | null {
+  private async help(lookup: string, text: string, addressed: boolean): Promise<string | null> {
     const [contact] = this.all<{ id: string }>("SELECT id FROM contacts WHERE dest_lookup=? AND enabled=1", lookup);
     if (!contact) return null;
     // 番号のない返答は、届いたと思い込まれると危ないので、新しい通知がある間は受け付けていないことを伝える
     if (this.allLabels().includes(text.trim()) && this.all(
       "SELECT 1 FROM events e JOIN routes r ON r.device_id=e.device_id WHERE r.contact_id=? AND e.state<>'closed' AND e.received_at>? LIMIT 1",
-      contact.id, this.deps.now() - HELP_WINDOW).length) return `番号がないため、返答を受け付けていません\n\n${helpText(this.allLabels())}`;
-    return addressed || asksHelp(text) ? helpText(this.allLabels()) : null;
+      contact.id, this.deps.now() - HELP_WINDOW).length) return `番号がないため、返答を受け付けていません\n\n${await this.helpMessage()}`;
+    return addressed || asksHelp(text) ? await this.helpMessage() : null;
+  }
+
+  private async helpMessage(): Promise<string> {
+    return helpText(this.allLabels(), await this.phone.callerNumbers());
   }
 
   /** 尋ねた連絡先を通知先にしている端末だけの状態を答える。登録していない相手には答えない */
@@ -374,7 +378,7 @@ export class Core extends DurableObject<Env> {
        WHERE e.number=? AND c.dest_lookup=? AND c.enabled=1`, reply.number, lookup)[0];
     const before = find();
     if (!before) {
-      const help = this.help(lookup, "", true);
+      const help = await this.help(lookup, "", true);
       return help && `#${reply.number} の通知が見つからないため、返答を受け付けていません\n\n${help}`;
     }
     if (before.state === "closed") return "この通知は終了しています";
@@ -610,9 +614,13 @@ export class Core extends DurableObject<Env> {
 
   async adminPatch(table: AdminTable, id: string, patch: AdminPatch): Promise<AdminResult> {
     if (!this.all(`SELECT 1 AS x FROM ${table} WHERE id=?`, id).length) return "not_found";
+    const { number, ...fields } = patch;
+    const encrypted = number ? await this.phone.encryptNumber(number) : null;
+    if (typeof number === "string" && !encrypted) return "invalid";
+    const values = number === undefined ? fields : { ...fields, number_enc: encrypted };
     const result = this.guardPrimary(() => {
       if (table === "devices" && patch.enabled === false) this.stopEvents(id);
-      for (const [k, v] of Object.entries(patch)) this.sql.exec(`UPDATE ${table} SET ${k}=? WHERE id=?`, typeof v === "boolean" ? Number(v) : v, id);
+      for (const [k, v] of Object.entries(values)) this.sql.exec(`UPDATE ${table} SET ${k}=? WHERE id=?`, typeof v === "boolean" ? Number(v) : v, id);
     }, table === "contacts" && patch.enabled === false);
     await this.reschedule();
     return result;
