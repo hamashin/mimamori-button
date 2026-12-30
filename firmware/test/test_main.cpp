@@ -2,6 +2,7 @@
 #include <vector>
 #include "checker.h"
 #include "flow.h"
+#include "side_hold.h"
 #include "wifi_list.h"
 using namespace mimamori;
 
@@ -183,6 +184,14 @@ int main() {
     t += 1'800'000;
     CHECK(c.alarm({t, 1, 700}, false)); CHECK(!c.filter(true, {t, 1, 700})); CHECK(!c.alarm({t, 1, 700}, false)); CHECK(!c.filter(true, {t + 3000, 1, 700})); CHECK(!c.filter(false, {t + 3100, 1, 700}));
     CHECK(c.filter(true, {t + 4000, 1, 700})); CHECK(!c.alarm({t + 3'600'000, 1, 760}, false)); CHECK(c.alarm({t + 90'000'000, 2, 600}, false));
+  });
+  test("Wi-Fi の設定画面では、横のボタンの短押しでやめ、5 秒の長押しで電源を切る。送り終えていない通知があれば切らない", [] {
+    using Act = SideHold::Act;
+    const auto hold = [](int64_t ms, bool mayOff) { SideHold s; CHECK(s.tick(true, 1000, mayOff) == Act::None); return s.tick(false, 1000 + ms, mayOff); };
+    CHECK(hold(200, true) == Act::Leave); CHECK(hold(4900, true) == Act::Leave); CHECK(hold(5000, true) == Act::PowerOff); CHECK(hold(9000, false) == Act::Leave);
+    SideHold s; CHECK(s.tick(false, 1000, true) == Act::None); s.tick(true, 2000, true); CHECK(!s.offReady()); CHECK(s.tick(true, 7000, true) == Act::None); CHECK(s.offReady());
+    CHECK(s.tick(true, 7100, false) == Act::None); CHECK(!s.offReady());
+    CHECK(s.tick(true, 7200, true) == Act::None); CHECK(s.tick(false, 7300, true) == Act::PowerOff); CHECK(!s.offReady()); CHECK(s.tick(false, 7400, true) == Act::None);
   });
   std::printf("%s\n", failures ? "失敗あり" : "すべて成功");
   return failures ? 1 : 0;

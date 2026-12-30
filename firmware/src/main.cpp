@@ -8,6 +8,7 @@
 #include "net.h"
 #include "portal.h"
 #include "settings.h"
+#include "side_hold.h"
 #include "view.h"
 
 using namespace mimamori;
@@ -43,14 +44,16 @@ std::string jst(int64_t ms, const char* format) {
   return text;
 }
 
+constexpr uint8_t PM1 = 0x6E;  // 電源管理チップ M5PM1
+constexpr uint32_t I2C_HZ = 100000;
+
 /**
  * 電源ボタンの働きを止める。大きいボタンと間違えて押し、気づかないうちに電源が切れるのを防ぐ。
  * 止めるのは、2 回押しの電源オフと、長押しの書き込み状態。1 回押しの再起動は、送りかけの通知を続きから送れるので残す。USB からの書き込みもできる。
  */
 bool lockPowerButton() {
-  constexpr uint8_t PM1 = 0x6E, BTN_CFG_1 = 0x49, BTN_CFG_2 = 0x4A;  // 電源管理チップ M5PM1
+  constexpr uint8_t BTN_CFG_1 = 0x49, BTN_CFG_2 = 0x4A;
   constexpr uint8_t DOWNLOAD_LOCK = 0x80, DOUBLE_OFF_OFF = 0x01, SINGLE_RESET_OFF = 0x01;
-  constexpr uint32_t I2C_HZ = 100000;
   constexpr int TRIES = 5;  // 休んでいるチップは、最初の 1 回で起きるだけで応答しない
   const auto set = [&](uint8_t reg, uint8_t bits) {
     for (int i = 0; i < TRIES; i++, delay(10)) {
@@ -63,6 +66,15 @@ bool lockPowerButton() {
   const bool one = set(BTN_CFG_1, DOWNLOAD_LOCK), two = set(BTN_CFG_2, DOUBLE_OFF_OFF);
   M5.In_I2C.bitOff(PM1, BTN_CFG_1, SINGLE_RESET_OFF, I2C_HZ);
   return one && two;
+}
+
+/** 運ぶときやしまうときに電源を切る。電源ボタンを 1 回押すと入る。切れなければ、動かないまま残らないように再起動する */
+void powerOff() {
+  constexpr uint8_t SYS_CMD = 0x0C, SHUTDOWN = 0xA1;
+  constexpr int TRIES = 5;
+  M5.Display.setBrightness(0);
+  for (int i = 0; i < TRIES; i++, delay(500)) M5.In_I2C.writeRegister8(PM1, SYS_CMD, SHUTDOWN, I2C_HZ);
+  ESP.restart();
 }
 
 class App {
@@ -107,7 +119,9 @@ class App {
   /** スマホからの Wi-Fi 設定。設定中でも、大きいボタンを押せばすぐに緊急の操作へ移る */
   void setUpWifi(int64_t t, int64_t epoch) {
     const bool unsent = settings_.pending().has_value();
-    if (M5.BtnB.wasReleased() || portal_->idle(t) || (unsent && M5.BtnA.wasPressed())) ESP.restart();  // 送り終えていない通知は、起動後に続きから送る
+    const auto side = side_.tick(M5.BtnB.isPressed(), t, !unsent && !flow_.busy());
+    if (side == SideHold::Act::PowerOff) powerOff();
+    if (side == SideHold::Act::Leave || portal_->idle(t) || (unsent && M5.BtnA.wasPressed())) ESP.restart();  // 送り終えていない通知は、起動後に続きから送る
     if (!unsent || flow_.busy()) flow_.tick({t, M5.BtnA.isPressed(), false, epoch});
     if (flow_.busy()) {
       portal_.reset();
@@ -125,6 +139,7 @@ class App {
 
   void guideWifi(View::State& s) const {
     if (!portal_) return;
+    if (side_.offReady()) { s.guide = {"離すと", "電源が切れます", "入れるときは", "電源ボタンを1回押す"}; return; }
     s.qr = portal_->qr();
     switch (portal_->step()) {
       case Portal::Step::Preparing: s.guide = {"Wi-Fi の設定", "準備しています"}; break;
@@ -229,6 +244,7 @@ class App {
   bool configured_ = false, sending_ = false, checked_ = false, powerLocked_ = false;
   std::unique_ptr<Portal> portal_;  // Wi-Fi の設定中だけある
   bool wifiSaved_ = false;
+  SideHold side_;
   const char* wifiError_ = nullptr;
   int64_t powerRetryAt_ = POWER_RETRY_MS;
   std::string toast_, line_;
