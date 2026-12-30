@@ -285,6 +285,31 @@ describe("発信スマホの監視", () => {
     expect(await notices("caller-signal:%")).toHaveLength(1);
   });
 
+  it("発信スマホがつながっているのに掛け先のない端末を、30 分後に 1 回だけ知らせる", async () => {
+    const { caller, device, phones } = await setup();
+    const check = async () => { await poll(caller.auth); await ctx.stub.sweep(); return notices("no-phones:%"); };
+    await advance(31 * MINUTE);
+    expect(await check()).toEqual([]); // 掛け先がある
+    await ctx.stub.setPhoneRoutes(device.id, [phones[0]!]);
+    await ctx.stub.adminPatch("phones", phones[0]!, { enabled: false }); // 使わない掛け先だけでは、かからない
+    expect(await check()).toHaveLength(1);
+    expect(await check()).toHaveLength(1);
+    expect((await notices("no-phones:%"))[0]).toContain("電話の掛け先");
+  });
+
+  it("設定の途中、発信スマホがつながる前、使わない端末では、掛け先がないと知らせない", async () => {
+    const { caller, device } = await setup([]);
+    await poll(caller.auth); await ctx.stub.sweep();
+    expect(await notices("no-phones:%")).toEqual([]); // 登録したばかり
+    await ctx.stub.adminPatch("devices", device.id, { enabled: false });
+    await advance(31 * MINUTE); await poll(caller.auth); await ctx.stub.sweep();
+    expect(await notices("no-phones:%")).toEqual([]);
+    await ctx.stub.adminPatch("devices", device.id, { enabled: true });
+    await ctx.stub.adminPatch("callers", caller.id, { enabled: false });
+    await ctx.stub.sweep();
+    expect(await notices("no-phones:%")).toEqual([]);
+  });
+
   it("折り返しの着信は 1 回だけ知らせる", async () => {
     const { caller } = await setup();
     const incoming_at = new Date(T0).toISOString();

@@ -13,6 +13,7 @@ const STATUS_INTERVAL = 5 * MINUTE; // 発信スマホの状態を書き込む�
 const TEST_LIFETIME = HOUR;
 const FAILURES_WARN = 2;
 const NO_SERVICE_WARN = 15 * MINUTE;
+const SETUP_GRACE = 30 * MINUTE; // 登録の途中では、掛け先がないことを知らせない
 const MONTHLY = { lastDay: 3, fromHour: 11, untilHour: 19 }; // 1 日に発信スマホが止まっていても、3 日までは試す
 const SIM_REMIND_DAYS = [0, 3] as const; // 最初の予告の日数は設定で決める
 
@@ -217,6 +218,13 @@ export class Phone {
       const left = Math.round((Date.parse(c.sim_due) - Date.parse(today)) / DAY);
       const stage = [...SIM_REMIND_DAYS, simRemindDays].find((d) => left <= d);
       if (stage !== undefined) this.host.notice(`sim-due:${c.id}:${c.sim_due}:${stage}`, `「${c.name}」の SIM の手続きの日 (${c.sim_due}) ${left > 0 ? `まであと ${left} 日です` : "になりました"}。手続きを終えたら、管理画面で次の日を登録してください`);
+    }
+    // 発信スマホだけを用意して、掛け先を決め忘れると、緊急のときに初めて気づくことになる
+    for (const d of this.all<{ id: string; name: string }>(
+      `SELECT id, name FROM devices d WHERE enabled=1 AND created_at <= ?1
+         AND EXISTS(SELECT 1 FROM callers WHERE enabled=1 AND last_seen_at IS NOT NULL AND created_at <= ?1)
+         AND NOT EXISTS(SELECT 1 FROM phone_routes r JOIN phones p ON p.id=r.phone_id WHERE r.device_id=d.id AND p.enabled=1)`, now - SETUP_GRACE)) {
+      this.host.notice(`no-phones:${d.id}:${today.slice(0, 7)}`, `発信スマホはつながっていますが、「${d.name}」に電話の掛け先がありません。ボタンが押されても電話はかかりません。管理画面の端末の「電話」で決めてください`);
     }
     this.queueMonthly(now, today);
   }
