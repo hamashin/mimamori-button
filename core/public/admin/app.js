@@ -117,7 +117,7 @@ function editDialog(kind, item) {
   const enabled = check("使う", item.enabled);
   const sound = kind === "devices" ? check("ボタンを押したときと、返答が来たときに音を鳴らす", item.press_sound) : null;
   const note = sound && h("p", { className: "sub" }, "強盗などのときに気づかれないように、最初は鳴らさない設定です。変えた内容は、次の点検 (1 時間ごと) か、M5 の電源を入れ直したときに反映されます。通信できないときの昼間の警報は、この設定に関わらず鳴ります。");
-  const stop = kind === "devices" && h("p", { className: "sub" }, "「使う」を外すと、返答待ちの通知、再通知、電話、読み上げも終わります。");
+  const stop = kind === "devices" && h("p", { className: "sub" }, "「使う」を外すと、返答待ちの通知、再通知、電話も終わります。");
   openDialog({
     title: `「${item.name}」の変更`, body: [name.el, sound?.el, note, enabled.el, stop, deleteButton(kind, item)].filter(Boolean), ok: "保存",
     onOk: () => api(`/${kind}/${item.id}`, "PATCH", { name: name.input.value, ...(sound && { press_sound: sound.input.checked }), enabled: enabled.input.checked }).then(() => null),
@@ -264,7 +264,7 @@ function drillDialog(device) {
 function closeDialog(event) {
   openDialog({
     title: "対応済みにする", ok: "対応済みにする",
-    body: [h("p", {}, `「${event.device}」の通知 #${event.number} を終わらせ、再通知と読み上げを止めます。通知を受け取った人にも、対応済みになったことを知らせます。本人の無事を確かめてから押してください。`)],
+    body: [h("p", {}, `「${event.device}」の通知 #${event.number} を終わらせ、再通知と電話を止めます。通知を受け取った人にも、対応済みになったことを知らせます。本人の無事を確かめてから押してください。`)],
     onOk: () => api(`/events/${event.event_id}/close`, "POST", {}).then(() => null),
   });
 }

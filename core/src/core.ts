@@ -761,7 +761,7 @@ export class Core extends DurableObject<Env> {
     }
     for (const a of this.all<{ id: string; name: string; last_seen_at: number }>(
       "SELECT id, name, last_seen_at FROM agents WHERE enabled=1 AND last_seen_at < ?", now - agentSilentMinutes * MINUTE)) {
-      this.insertNotice(`agent-silent:${a.id}:${a.last_seen_at}`, `「${a.name}」との接続が途絶えています。LINE の通知は動いていますが、読み上げは鳴りません`);
+      this.insertNotice(`agent-silent:${a.id}:${a.last_seen_at}`, `「${a.name}」との接続が途絶えています。LINE の通知は動いています。その機器で行う監視やバックアップなどは止まっています`);
     }
     for (const c of this.all<Dest & { id: string }>("SELECT id, name, dest_enc, lost_at FROM contacts WHERE enabled=1")) {
       if ((await this.destOf(c.dest_enc)) === null) {
