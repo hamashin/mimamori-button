@@ -1,3 +1,5 @@
+import { qrImage } from "./qr.js";
+
 const REFRESH_MS = 15_000;
 const $ = (id) => document.getElementById(id);
 
@@ -73,6 +75,14 @@ const check = (label, checked) => {
 const showKey = (title, bearer) => ({
   title, body: [h("p", {}, "この鍵は今だけ表示します。機器に設定してから閉じてください。"), h("code", {}, bearer)],
 });
+/** 発信スマホはカメラで読み取れるので、鍵とこのシステムの場所を QR コードでも見せる。形はアプリの Setup.parse と同じ */
+const showCallerKey = (bearer) => {
+  const shown = showKey("発信スマホの鍵", bearer);
+  shown.body.push(h("p", {}, "アプリの「QR コードで設定」で読み取ると、入力なしで設定できます。"),
+    qrImage(JSON.stringify({ host: location.host, bearer }), "発信スマホの設定の QR コード"),
+    h("p", { className: "sub" }, "QR コードには鍵が入っています。撮影したり、人に見せたりしないでください。"));
+  return shown;
+};
 
 const DELETE_NOTES = {
   devices: "この端末の通知の履歴も、すべて消えます。端末の鍵は使えなくなります。",
@@ -257,7 +267,7 @@ const ACTIONS = {
   },
   "add-caller"() {
     const name = field("名前", "発信スマホ");
-    openDialog({ title: "発信スマホを追加", body: [name.el], ok: "追加", onOk: async () => showKey("発信スマホの鍵", (await api("/callers", "POST", { name: name.input.value })).bearer) });
+    openDialog({ title: "発信スマホを追加", body: [name.el], ok: "追加", onOk: async () => showCallerKey((await api("/callers", "POST", { name: name.input.value })).bearer) });
   },
   "add-phone"() {
     const [name, number] = [field("名前", "", "太郎"), field("電話番号", "", "090-0000-0000")];

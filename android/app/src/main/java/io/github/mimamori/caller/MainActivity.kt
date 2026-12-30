@@ -14,13 +14,16 @@ import android.telecom.TelecomManager
 import android.text.InputType
 import android.text.format.DateFormat
 import android.view.View
+import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
+import com.google.zxing.integration.android.IntentIntegrator
 
 /** 今の様子と、足りない準備だけを出す画面 */
 class MainActivity : Activity() {
     private val app get() = application as App
     private lateinit var state: TextView
+    private lateinit var host: EditText
     private lateinit var details: TextView
     private lateinit var hangUp: View
     private lateinit var dialer: View
@@ -38,15 +41,31 @@ class MainActivity : Activity() {
         permission = page.button(R.string.prepare_permission) { requestPermissions(PERMISSIONS, 0) }
         battery = page.button(R.string.prepare_battery, ::askBattery)
         page.text().setText(R.string.setup_title)
-        val host = page.input(R.string.setup_host, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+        page.button(R.string.setup_scan) {
+            IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE).setPrompt(getString(R.string.setup_scan_prompt))
+                .setBeepEnabled(false).setOrientationLocked(false).initiateScan()
+        }
+        host = page.input(R.string.setup_host, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
         app.store.setup?.let { host.setText(it.url.removePrefix("https://")) }
         val key = page.input(R.string.setup_key, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         page.button(R.string.setup_save) {
-            val saved = Setup.of(host.text.toString(), key.text.toString())?.let(app.store::save) == true
-            if (saved) key.text.clear()
-            Toast.makeText(this, if (saved) R.string.setup_saved else R.string.setup_invalid, Toast.LENGTH_LONG).show()
+            if (save(Setup.of(host.text.toString(), key.text.toString()))) key.text.clear()
         }
         WatchService.start(this)
+    }
+
+    private fun save(setup: Setup?): Boolean {
+        val saved = setup?.let(app.store::save) == true
+        Toast.makeText(this, if (saved) R.string.setup_saved else R.string.setup_invalid, Toast.LENGTH_LONG).show()
+        return saved
+    }
+
+    @Deprecated("Deprecated in Java") // 部品を増やさずに結果を受け取る
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        val scanned = IntentIntegrator.parseActivityResult(requestCode, resultCode, data) ?: return super.onActivityResult(requestCode, resultCode, data)
+        val text = scanned.contents ?: return // 読み取らずに戻った
+        val setup = Setup.parse(text)
+        if (save(setup)) host.setText(setup?.url?.removePrefix("https://"))
     }
 
     override fun onResume() { super.onResume(); refresh.run() }
