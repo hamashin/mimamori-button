@@ -5,7 +5,7 @@
 namespace mimamori {
 namespace {
 constexpr int64_t SECOND = 1000, MINUTE = 60 * SECOND;
-constexpr int64_t COUNTDOWN = 5 * SECOND;
+constexpr int64_t COUNTDOWN = 10 * SECOND;
 constexpr int64_t CANCEL_HOLD = 2 * SECOND;
 constexpr int64_t DRILL_HOLD = 3 * SECOND, DRILL_HOLD_MAX = 10 * SECOND;
 constexpr int64_t DRILL_IDLE = 3 * MINUTE;

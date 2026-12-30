@@ -266,8 +266,23 @@ export class Phone {
   }
 
   private async numberOf(phoneId: string): Promise<string | null> {
-    const [p] = this.all<{ number_enc: string }>("SELECT number_enc FROM phones WHERE id=?", phoneId);
-    try { return p ? normalizeNumber(await decrypt(p.number_enc, this.host.config().encryptionKey)) : null; } catch { return null; }
+    return this.read(this.all<{ number_enc: string }>("SELECT number_enc FROM phones WHERE id=?", phoneId)[0]?.number_enc ?? null);
+  }
+
+  private async read(enc: string | null): Promise<string | null> {
+    try { return enc ? normalizeNumber(await decrypt(enc, this.host.config().encryptionKey)) : null; } catch { return null; }
+  }
+
+  /** 形の違う番号は null */
+  async encryptNumber(value: string): Promise<string | null> {
+    const number = normalizeNumber(value);
+    return number && encrypt(number, this.host.config().encryptionKey);
+  }
+
+  /** 家族の電話帳に登録してもらう、発信スマホ自身の番号。登録がないか読めないものは省く */
+  async callerNumbers(): Promise<string[]> {
+    const rows = this.all<{ number_enc: string | null }>("SELECT number_enc FROM callers WHERE enabled=1 ORDER BY created_at, id");
+    return (await Promise.all(rows.map((r) => this.read(r.number_enc)))).filter((n) => n !== null);
   }
 
   /** 番号は末尾 4 桁だけを見せる */
@@ -276,10 +291,11 @@ export class Phone {
     const calls = this.all<CallRow & { phone: string | null }>(
       "SELECT c.*, p.name AS phone FROM calls c LEFT JOIN phones p ON p.id=c.phone_id WHERE c.event_id IS NULL ORDER BY c.n DESC LIMIT 10");
     return {
-      callers: this.all<CallerRow & { enabled: number }>("SELECT * FROM callers ORDER BY created_at, id").map((c) => ({
+      callers: await Promise.all(this.all<CallerRow & { enabled: number; number_enc: string | null }>("SELECT * FROM callers ORDER BY created_at, id").map(async (c) => ({
         id: c.id, name: c.name, enabled: !!c.enabled, sim_due: c.sim_due, last_seen_at: c.last_seen_at,
         status: c.status_json ? (JSON.parse(c.status_json) as Omit<CallerStatus, "incoming_at">) : null,
-      })),
+        last4: (await this.read(c.number_enc))?.slice(-4) ?? null,
+      }))),
       phones: await Promise.all(phones.map(async (p) => ({
         id: p.id, name: p.name, enabled: !!p.enabled, monthly: !!p.monthly, last4: (await this.numberOf(p.id))?.slice(-4) ?? null,
       }))),

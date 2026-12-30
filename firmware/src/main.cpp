@@ -13,7 +13,7 @@ using namespace mimamori;
 namespace {
 constexpr int64_t CLOCK_VALID_FROM = 1'767'225'600;  // 2026-01-01。これより前なら、時計がまだ合っていない
 constexpr int JST_SECONDS = 9 * 3600;
-constexpr int64_t TOAST_MS = 5000;
+constexpr int64_t TOAST_MS = 5000, POWER_RETRY_MS = 60000;
 constexpr size_t SERIAL_LINE_MAX = 2048;
 
 std::string newId() {
@@ -41,6 +41,28 @@ std::string jst(int64_t ms, const char* format) {
   return text;
 }
 
+/**
+ * 電源ボタンの働きを止める。大きいボタンと間違えて押し、気づかないうちに電源が切れるのを防ぐ。
+ * 止めるのは、2 回押しの電源オフと、長押しの書き込み状態。1 回押しの再起動は、送りかけの通知を続きから送れるので残す。USB からの書き込みもできる。
+ */
+bool lockPowerButton() {
+  constexpr uint8_t PM1 = 0x6E, BTN_CFG_1 = 0x49, BTN_CFG_2 = 0x4A;  // 電源管理チップ M5PM1
+  constexpr uint8_t DOWNLOAD_LOCK = 0x80, DOUBLE_OFF_OFF = 0x01, SINGLE_RESET_OFF = 0x01;
+  constexpr uint32_t I2C_HZ = 100000;
+  constexpr int TRIES = 5;  // 休んでいるチップは、最初の 1 回で起きるだけで応答しない
+  const auto set = [&](uint8_t reg, uint8_t bits) {
+    for (int i = 0; i < TRIES; i++, delay(10)) {
+      uint8_t v = 0;
+      if (M5.In_I2C.readRegister(PM1, reg, &v, 1, I2C_HZ) && (v & bits) == bits) return true;
+      M5.In_I2C.bitOn(PM1, reg, bits, I2C_HZ);
+    }
+    return false;
+  };
+  const bool one = set(BTN_CFG_1, DOWNLOAD_LOCK), two = set(BTN_CFG_2, DOUBLE_OFF_OFF);
+  M5.In_I2C.bitOff(PM1, BTN_CFG_1, SINGLE_RESET_OFF, I2C_HZ);
+  return one && two;
+}
+
 class App {
  public:
   void setup() {
@@ -48,6 +70,7 @@ class App {
     config.serial_baudrate = 115200;
     M5.begin(config);
     Serial.setRxBufferSize(SERIAL_LINE_MAX);  // 既定の 256 バイトでは、設定の 1 行が途中で欠ける
+    powerLocked_ = lockPowerButton();
     view_.begin(settings_.volume());
     const auto network = settings_.network();
     configured_ = network.has_value();
@@ -61,6 +84,10 @@ class App {
     M5.update();
     readSerial();
     const int64_t t = now(), epoch = epochMs();
+    if (!powerLocked_ && t >= powerRetryAt_) {
+      powerRetryAt_ = t + POWER_RETRY_MS;
+      powerLocked_ = lockPowerButton();
+    }
     if (configured_) work(t, epoch);
     draw(t, epoch);
     delay(10);
@@ -124,7 +151,7 @@ class App {
     view_.draw(s, t);
   }
 
-  /** USB からの初期設定。「SETUP {JSON}」の 1 行を受け取る。設定を読み出す命令は用意しない */
+  /** USB からの設定。「SETUP {JSON}」か、Wi-Fi だけを変える「WIFI [JSON]」の 1 行を受け取る。設定を読み出す命令は用意しない */
   void readSerial() {
     while (Serial.available()) {
       const char c = Serial.read();
@@ -133,9 +160,15 @@ class App {
         continue;
       }
       const std::string line = std::exchange(line_, "");
-      if (line.rfind("SETUP ", 0) != 0) continue;
+      if (line == "INFO") {  // 不具合を調べるための状態。鍵や Wi-Fi の名前は出さない
+        Serial.printf("INFO version=%s power_locked=%d configured=%d wifi=%d checked=%d battery=%d\n", MIMAMORI_VERSION, powerLocked_, configured_, net::connected(), checked_,
+                      static_cast<int>(M5.Power.getBatteryLevel()));
+        continue;
+      }
+      const bool all = line.rfind("SETUP ", 0) == 0;
+      if (!all && line.rfind("WIFI ", 0) != 0) continue;
       if (flow_.busy()) { Serial.println("NG 通知の処理中です"); continue; }
-      const char* error = settings_.apply(line.substr(6));
+      const char* error = all ? settings_.apply(line.substr(6)) : settings_.applyWifi(line.substr(5));
       if (error) { Serial.printf("NG %s\n", error); continue; }
       Serial.println("OK");
       Serial.flush();
@@ -148,7 +181,8 @@ class App {
   View view_;
   Flow flow_{settings_, newId};
   Checker checker_{settings_.restarted()};
-  bool configured_ = false, sending_ = false, checked_ = false;
+  bool configured_ = false, sending_ = false, checked_ = false, powerLocked_ = false;
+  int64_t powerRetryAt_ = POWER_RETRY_MS;
   std::string toast_, line_;
   int64_t toastUntil_ = 0;
 };

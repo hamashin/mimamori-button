@@ -92,6 +92,8 @@ cd core && npm ci && npm run typecheck && npm test   # コアの試験
 node --test simulator/                               # 仮想 M5 と仮想の発信スマホの試験
 (cd agent && python3 -m unittest)                     # 連携プログラムの試験
 firmware/test/run.sh                                 # M5 のボタン操作と点検の試験
+python3 firmware/test/test_setup.py                  # M5 の初期設定の試験
+node --test firmware/test/                           # Wi-Fi 設定ページの試験
 (cd android && ./gradlew testDebugUnitTest lintRelease)  # 発信スマホのアプリの試験と検査
 bash tests/install_test.sh                           # install.sh の試験
 ```

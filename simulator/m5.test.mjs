@@ -30,7 +30,7 @@ function m5(t, url, args, home = mkdtempSync(join(tmpdir(), "m5-"))) {
   p.stdout.on("data", (d) => { run.out += d; }); p.stderr.on("data", (d) => { run.out += d; });
   run.exit = new Promise((r) => p.on("close", r));
   t.after(() => p.kill("SIGKILL"));
-  run.until = async (text, ms = 15_000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(50)) if (run.out.includes(text)) return; assert.fail(`「${text}」が出ない:\n${run.out}`); };
+  run.until = async (text, ms = 20_000) => { for (const end = Date.now() + ms; Date.now() < end; await wait(50)) if (run.out.includes(text)) return; assert.fail(`「${text}」が出ない:\n${run.out}`); };
   return run;
 }
 const view = (over) => ({ event_id: "e", number: 1, state: "sending", pressed_at: "2026-12-26T21:14:00+09:00", replies: [], ...over });
@@ -38,17 +38,17 @@ const posts = (seen) => seen.filter((r) => r.method === "POST" && r.path === "/v
 
 // 端末ごとに保存先と接続先を分けてあるので、同時に動かせる
 describe("仮想 M5", { concurrency: true }, () => {
-test("5 秒後に送り、通知済みと返答を順に表示して終わる", async (t) => {
+test("10 秒後に送り、通知済みと返答を順に表示して終わる", async (t) => {
   let gets = 0;
   const core = await fakeCore(t, (r) => r.method === "POST" ? [202, view()]
     : [200, ++gets === 1 ? view({ state: "notified" }) : view({ state: "replied", replies: [{ text: "太郎さんが向かいます", at: "" }] })]);
   const run = m5(t, core.url, ["press"]);
   await run.until("秒後に送ります");
-  await wait(3000); assert.equal(posts(core.seen).length, 0);
+  await wait(8000); assert.equal(posts(core.seen).length, 0);
   assert.equal(await run.exit, 0);
   for (const s of ["送っています", "送りました", "太郎さんが向かいます"]) assert.ok(run.out.includes(s), s);
   const [p] = posts(core.seen);
-  assert.equal(p.auth, "Bearer dev_x.secret"); assert.equal(p.body.drill, false); assert.ok(p.body.elapsed_ms >= 5000);
+  assert.equal(p.auth, "Bearer dev_x.secret"); assert.equal(p.body.drill, false); assert.ok(p.body.elapsed_ms >= 10000);
   assert.ok(!run.out.includes("secret")); assert.ok(!existsSync(run.pending));
 });
 

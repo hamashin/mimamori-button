@@ -53,6 +53,8 @@ ALTER TABLE events ADD COLUMN followup INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE events ADD COLUMN nudges INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE event_aliases(id TEXT PRIMARY KEY, event_id TEXT NOT NULL);
 CREATE INDEX event_aliases_event ON event_aliases(event_id);
+`, `
+ALTER TABLE callers ADD COLUMN number_enc TEXT;
 `];
 
 /** 未適用の版だけを順に適用し、適用後の版番号を返す。版ごとに取り消し可能なまとまりとして実行する */

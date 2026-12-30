@@ -7,7 +7,7 @@ import { migrate } from "./migrations";
 import { jstDay, jstDayStart, missingChecks, utcDay, type DeviceRow, checkState } from "./monitor";
 import { Phone, type CallerStatus, type CallJob, type CallReport } from "./phone";
 import { backupIncluded, MINUTE, nextStep, resolvePressedAt, retryDelayMs } from "./schedule";
-import { closedMessage, dateTimeText, followupMessage, stoppedMessage, hookText, quoted, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type AlertKind, type NoticeKind, asksHelp, asksStatus, helpText, statusText } from "./text";
+import { closedMessage, dateTimeText, followupMessage, stoppedMessage, hookText, quoted, resolveMessage, lineMessage, parseReply, replyText, shareMessage, speechText, type EventText, type AlertKind, type NoticeKind, asksHelp, asksStatus, helpText, statusText } from "./text";
 import type { AgentEvent, BackupRow, BackupV1, CoreDeps, Env, EventState, EventView, Scope, Tier } from "./types";
 
 const SECOND = 1000;
@@ -40,7 +40,7 @@ export interface CreateEventInput { event_id: string; pressed_at: number | null;
 
 export interface CheckInput { firmware: string; rssi: number; battery: number | null }
 export interface CheckResult { ok: true; line_ok: boolean; server_time: string; press_sound: boolean }
-export interface AdminPatch { name?: string; enabled?: boolean; press_sound?: boolean; monthly?: boolean; sim_due?: string | null }
+export interface AdminPatch { name?: string; enabled?: boolean; press_sound?: boolean; monthly?: boolean; sim_due?: string | null; number?: string | null }
 export interface RouteInput { contact_id: string; tier: Tier }
 export type AdminTable = "devices" | "agents" | "contacts" | "callers" | "phones";
 export type DeleteResult = "ok" | "not_found" | "in_use";
@@ -334,7 +334,7 @@ export class Core extends DurableObject<Env> {
         : reply ? await this.recordReply(ev, ev.source, lookup, reply)
         : asksStatus(text) ? this.deviceStatus(lookup)
         : /^登録[\s\d]*$/.test(text.trim()) ? "「登録 12345678」のように、管理画面に出た 8 桁の番号を付けて送ってください"
-        : said ? this.help(lookup, text, ev.source.type === "user" || !!me) : null;
+        : said ? await this.help(lookup, text, ev.source.type === "user" || !!me) : null;
       if (answer && ev.replyToken) await this.line.reply(ev.replyToken, answer);
     }
     await this.reschedule();
@@ -345,14 +345,18 @@ export class Core extends DurableObject<Env> {
   }
 
   /** 分からない文への案内。登録していない相手には返さない。グループでは雑談を邪魔しないよう、尋ねられたときと書き間違いにだけ返す */
-  private help(lookup: string, text: string, addressed: boolean): string | null {
+  private async help(lookup: string, text: string, addressed: boolean): Promise<string | null> {
     const [contact] = this.all<{ id: string }>("SELECT id FROM contacts WHERE dest_lookup=? AND enabled=1", lookup);
     if (!contact) return null;
     // 番号のない返答は、届いたと思い込まれると危ないので、新しい通知がある間は受け付けていないことを伝える
     if (this.allLabels().includes(text.trim()) && this.all(
       "SELECT 1 FROM events e JOIN routes r ON r.device_id=e.device_id WHERE r.contact_id=? AND e.state<>'closed' AND e.received_at>? LIMIT 1",
-      contact.id, this.deps.now() - HELP_WINDOW).length) return `番号がないため、返答を受け付けていません\n\n${helpText(this.allLabels())}`;
-    return addressed || asksHelp(text) ? helpText(this.allLabels()) : null;
+      contact.id, this.deps.now() - HELP_WINDOW).length) return `番号がないため、返答を受け付けていません\n\n${await this.helpMessage()}`;
+    return addressed || asksHelp(text) ? await this.helpMessage() : null;
+  }
+
+  private async helpMessage(): Promise<string> {
+    return helpText(this.allLabels(), await this.phone.callerNumbers());
   }
 
   /** 尋ねた連絡先を通知先にしている端末だけの状態を答える。登録していない相手には答えない */
@@ -366,7 +370,7 @@ export class Core extends DurableObject<Env> {
   }
 
   /** 返答を記録し、再通知を止める。応答すべき文があれば返す */
-  private async recordReply(ev: LineWebhookEvent, source: LineSource, lookup: string, reply: { label: string; number: number }): Promise<string | null> {
+  private async recordReply(ev: LineWebhookEvent, source: LineSource, lookup: string, reply: { label: string; number: number }): Promise<string | object[] | null> {
     // その端末の通知先に登録された相手からの返答だけを受け付ける
     const find = () => this.all<EventRow & { contact_id: string; contact_name: string }>(
       `SELECT e.*, c.id AS contact_id, c.name AS contact_name FROM events e
@@ -374,7 +378,7 @@ export class Core extends DurableObject<Env> {
        WHERE e.number=? AND c.dest_lookup=? AND c.enabled=1`, reply.number, lookup)[0];
     const before = find();
     if (!before) {
-      const help = this.help(lookup, "", true);
+      const help = await this.help(lookup, "", true);
       return help && `#${reply.number} の通知が見つからないため、返答を受け付けていません\n\n${help}`;
     }
     if (before.state === "closed") return "この通知は終了しています";
@@ -390,16 +394,19 @@ export class Core extends DurableObject<Env> {
         "INSERT OR IGNORE INTO replies(webhook_event_id, event_id, contact_id, name, label, at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id",
         ev.webhookEventId, e.id, e.contact_id, name, reply.label, now).toArray();
       if (!added.length) return null; // LINE が同じ返答を送り直した
-      const { followupMinutes, ackLabel } = this.config;
+      const { followupMinutes, ackLabel, doneLabel } = this.config;
+      const done = reply.label === doneLabel;
       // 確認しただけの返答では、対応した人がいるかを後で尋ねる。尋ねる時刻は最初の返答で決め、対応の返答があればやめる
       const next = e.drill || !followupMinutes || reply.label !== ackLabel ? null : e.state === "replied" ? e.next_step_at : now + followupMinutes * MINUTE;
-      this.sql.exec("UPDATE events SET state='replied', ended_at=COALESCE(ended_at, ?), next_step_at=? WHERE id=?", now, next, e.id);
+      this.sql.exec("UPDATE events SET state=?, ended_at=COALESCE(ended_at, ?), next_step_at=? WHERE id=?", done ? "closed" : "replied", now, next, e.id);
       this.cancelPending(e.id);
       const message = shareMessage(textOf(e), replyText(name, reply.label));
       this.share(e.id, message, e.contact_id);
       this.tellHooks(e, "replied", { name, label: reply.label });
+      if (done) this.tellHooks(e, "closed");
       // 返答元のトークには、通数に数えられない応答メッセージで流す
-      return `${message.text}\n${quoted(e.call_name)}にも表示します`;
+      if (done) return `${message.text}\n通知を終了しました。${quoted(e.call_name)}も元の画面に戻ります`;
+      return [{ type: "text", text: `${message.text}\n${quoted(e.call_name)}にも表示します` }, resolveMessage(e.number, doneLabel)];
     });
   }
 
@@ -610,9 +617,13 @@ export class Core extends DurableObject<Env> {
 
   async adminPatch(table: AdminTable, id: string, patch: AdminPatch): Promise<AdminResult> {
     if (!this.all(`SELECT 1 AS x FROM ${table} WHERE id=?`, id).length) return "not_found";
+    const { number, ...fields } = patch;
+    const encrypted = number ? await this.phone.encryptNumber(number) : null;
+    if (typeof number === "string" && !encrypted) return "invalid";
+    const values = number === undefined ? fields : { ...fields, number_enc: encrypted };
     const result = this.guardPrimary(() => {
       if (table === "devices" && patch.enabled === false) this.stopEvents(id);
-      for (const [k, v] of Object.entries(patch)) this.sql.exec(`UPDATE ${table} SET ${k}=? WHERE id=?`, typeof v === "boolean" ? Number(v) : v, id);
+      for (const [k, v] of Object.entries(values)) this.sql.exec(`UPDATE ${table} SET ${k}=? WHERE id=?`, typeof v === "boolean" ? Number(v) : v, id);
     }, table === "contacts" && patch.enabled === false);
     await this.reschedule();
     return result;

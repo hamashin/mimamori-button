@@ -143,4 +143,5 @@ bool net::take(Result& out) {
   return true;
 }
 
+bool net::connected() { return WiFi.status() == WL_CONNECTED; }
 bool net::stuck() { return worker().working && millis() - worker().startedAt > STUCK_MS; }

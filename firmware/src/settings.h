@@ -11,6 +11,8 @@ class Settings : public mimamori::Store {
   int volume() const;
   /** USB から受け取った JSON を保存する。誤りがあれば理由を返し、何も変えない */
   const char* apply(const std::string& json);
+  /** 鍵などは残し、Wi-Fi だけを入れ替える。渡す先の家で、鍵を持たずに変えられる */
+  const char* applyWifi(const std::string& json);
 
   void save(const mimamori::Event& event) override;
   void clear() override;
