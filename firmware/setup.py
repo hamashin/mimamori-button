@@ -16,6 +16,8 @@ import time
 
 WIFI_MAX = 3
 WAIT_SECONDS = 15
+RESEND_SECONDS = 2
+BROKEN = "NG 形式が違います"  # 途中で欠けて届いた
 
 
 def ask() -> dict:
@@ -37,13 +39,16 @@ def ask() -> dict:
 def send(port, config: dict, wait: float = WAIT_SECONDS) -> str | None:
     """書き込めたら None、失敗なら理由を返す。"""
     port.reset_input_buffer()
-    port.write(f"\nSETUP {json.dumps(config, ensure_ascii=False)}\n".encode())
-    end = time.monotonic() + wait
+    data = f"\nSETUP {json.dumps(config, ensure_ascii=False)}\n".encode()
+    end, resend_at = time.monotonic() + wait, 0.0
     while time.monotonic() < end:
+        if time.monotonic() >= resend_at:  # つないだ直後の 1 回は、M5 に届かないことがある
+            port.write(data)
+            resend_at = time.monotonic() + RESEND_SECONDS
         line = port.readline().decode(errors="replace").strip()
         if line == "OK":
             return None
-        if line.startswith("NG "):
+        if line.startswith("NG ") and line != BROKEN:
             return line[3:]
     return "M5 から返事がありません。USB ケーブルと、プログラムを書き込んだかを確かめてください"
 

@@ -37,6 +37,13 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(setup.send(Port("NG 端末の鍵が違います\n".encode()), {}), "端末の鍵が違います")
         self.assertIn("返事がありません", setup.send(Port(), {}, wait=0.05))
 
+    def test_返事がなければ送り直す(self):
+        # つないだ直後の 1 回は届かないことがある。途中で欠けたときは「形式が違います」になる
+        port = Port(*[b""] * 3, "NG 形式が違います\n".encode(), b"OK\n")
+        with mock.patch("setup.RESEND_SECONDS", 0):
+            self.assertIsNone(setup.send(port, {}, wait=1))
+        self.assertGreater(port.written.count(b"SETUP "), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

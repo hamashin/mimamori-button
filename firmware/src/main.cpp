@@ -124,7 +124,7 @@ class App {
     view_.draw(s, t);
   }
 
-  /** USB からの初期設定。「SETUP {JSON}」の 1 行を受け取る。設定を読み出す命令は用意しない */
+  /** USB からの設定。「SETUP {JSON}」か、Wi-Fi だけを変える「WIFI [JSON]」の 1 行を受け取る。設定を読み出す命令は用意しない */
   void readSerial() {
     while (Serial.available()) {
       const char c = Serial.read();
@@ -133,9 +133,10 @@ class App {
         continue;
       }
       const std::string line = std::exchange(line_, "");
-      if (line.rfind("SETUP ", 0) != 0) continue;
+      const bool all = line.rfind("SETUP ", 0) == 0;
+      if (!all && line.rfind("WIFI ", 0) != 0) continue;
       if (flow_.busy()) { Serial.println("NG 通知の処理中です"); continue; }
-      const char* error = settings_.apply(line.substr(6));
+      const char* error = all ? settings_.apply(line.substr(6)) : settings_.applyWifi(line.substr(5));
       if (error) { Serial.printf("NG %s\n", error); continue; }
       Serial.println("OK");
       Serial.flush();

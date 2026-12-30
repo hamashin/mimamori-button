@@ -1,0 +1,117 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>見守りボタンの Wi-Fi 設定</title>
+<style>
+  :root { color-scheme: light; }
+  body { max-width: 34rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; font: 16px/1.7 "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif; color: #1f2933; background: #fff; }
+  h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+  fieldset { border: 1px solid #c5ced8; border-radius: 6px; margin: 1rem 0; padding: .5rem 1rem 1rem; }
+  label { display: block; margin-top: .5rem; }
+  input:not([type=checkbox]) { box-sizing: border-box; width: 100%; padding: .55rem; font: inherit; border: 1px solid #7b8794; border-radius: 4px; }
+  button { font: inherit; font-weight: 600; padding: .7rem 1.4rem; border: 0; border-radius: 6px; background: #14599c; color: #fff; }
+  button:disabled { background: #7b8794; }
+  #result { min-height: 3.4em; font-weight: 600; }
+  .bad { color: #b42318; } .good { color: #176b3a; }
+</style>
+</head>
+<body>
+<h1>見守りボタンの Wi-Fi 設定</h1>
+<p>M5 を USB ケーブルでこのパソコンにつなぎ、Chrome か Edge でこのページを開いてください。端末の鍵は変わりません。</p>
+<p><strong>今の Wi-Fi の登録は、ここに入れた分だけに置き換わります。</strong>残したいものも入れてください。2.4GHz だけに対応しています。</p>
+<form id="form" autocomplete="off">
+  <div id="rows"></div>
+  <label><input type="checkbox" id="show"> パスワードを表示する</label>
+  <p><button id="send">M5 に書き込む</button></p>
+  <p id="result" role="status"></p>
+</form>
+<p>押すと機器の一覧が出ます。「USB JTAG/serial debug unit」を選んでください。入れた内容は M5 にだけ送り、このパソコンには残しません。</p>
+<script id="protocol">
+const command = (rows) => {
+  if (rows.some((r) => !r.ssid && r.password)) throw new Error("Wi-Fi の名前を入れてください");
+  const wifi = rows.filter((r) => r.ssid);
+  if (!wifi.length) throw new Error("Wi-Fi の名前を 1 つ以上入れてください");
+  return `\nWIFI ${JSON.stringify(wifi)}\n`;
+};
+/** 書き込めたら null、失敗なら理由を返す。つないだ直後は届かないことがあるので、返事が来るまで送り直す */
+const exchange = async (port, line, waitMs = 15000, resendMs = 2000) => {
+  const reader = port.readable.getReader(), writer = port.writable.getWriter();
+  const decoder = new TextDecoder(), data = new TextEncoder().encode(line), end = Date.now() + waitMs;
+  let text = "", resendAt = 0, reading = null;
+  try {
+    while (Date.now() < end) {
+      if (Date.now() >= resendAt) { await writer.write(data); resendAt = Date.now() + resendMs; }
+      reading ??= reader.read();
+      let timer;
+      const got = await Promise.race([reading, new Promise((r) => { timer = setTimeout(r, Math.min(resendAt, end) - Date.now()); })]);
+      clearTimeout(timer);
+      if (!got) continue;
+      reading = null;
+      if (got.done) break;
+      text += decoder.decode(got.value, { stream: true });
+      const lines = text.split("\n");
+      text = lines.pop();
+      for (const l of lines.map((s) => s.trim())) {
+        if (l === "OK") return null;
+        if (l.startsWith("NG ") && l !== "NG 形式が違います") return l.slice(3);
+      }
+    }
+    return "M5 から返事がありません。ケーブルを挿し直して、もう一度押してください";
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+    writer.releaseLock();
+  }
+};
+</script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const show = (text, kind = "") => { $("result").textContent = text; $("result").className = kind; };
+  const rows = [1, 2, 3].map((n) => {
+    const box = document.createElement("fieldset"), title = document.createElement("legend");
+    title.textContent = n === 1 ? "Wi-Fi 1" : `Wi-Fi ${n} (なければ空のまま)`;
+    box.append(title);
+    const input = (text, type) => {
+      const label = document.createElement("label"), i = document.createElement("input");
+      i.type = type; i.autocomplete = type === "password" ? "new-password" : "off"; i.spellcheck = false;
+      label.append(text, i); box.append(label);
+      return i;
+    };
+    const row = { ssid: input("名前 (SSID)", "text"), password: input("パスワード", "password") };
+    $("rows").append(box);
+    return row;
+  });
+  $("show").onchange = () => rows.forEach((r) => { r.password.type = $("show").checked ? "text" : "password"; });
+  if (!navigator.serial) { $("send").disabled = true; show("このブラウザーでは使えません。パソコンの Chrome か Edge で開いてください。", "bad"); }
+  $("form").onsubmit = async (e) => {
+    e.preventDefault();
+    let port;
+    $("send").disabled = true;
+    try {
+      const line = command(rows.map((r) => ({ ssid: r.ssid.value, password: r.password.value })));
+      port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
+      await port.open({ baudRate: 115200 });
+      show("書き込んでいます…");
+      const error = await exchange(port, line);
+      if (error) show(`書き込めませんでした: ${error}`, "bad");
+      else {
+        rows.forEach((r) => { r.password.value = ""; });
+        show("書き込みました。M5 の画面に「つながっています」と出れば完了です。", "good");
+      }
+    } catch (x) {
+      const text = x.name === "NotFoundError" ? "M5 が選ばれませんでした。一覧に出ないときは、ケーブルを替えてみてください。"
+        : x.name === "InvalidStateError" || x.name === "NetworkError" ? "M5 につなげませんでした。ほかのソフトが使っていないか確かめ、挿し直してください。" : x.message;
+      show(text, "bad");
+    } finally {
+      await port?.close().catch(() => {});
+      $("send").disabled = false;
+    }
+  };
+})();
+</script>
+</body>
+</html>
