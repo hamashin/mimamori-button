@@ -16,5 +16,7 @@ WifiList mergeWifi(const WifiList& old, const Wifi& added, bool keep);
 std::string wifiQr(const std::string& ssid, const std::string& password);
 /** 入力の誤り。なければ nullptr */
 const char* wifiInputError(const Wifi& wifi);
+/** USB から受け取った登録の誤り。なければ nullptr。allowEmpty なら 0 件でもよい */
+const char* wifiListError(const WifiList& list, bool allowEmpty);
 
 }  // namespace mimamori

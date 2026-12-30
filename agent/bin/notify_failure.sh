@@ -8,7 +8,7 @@ result="${2:-${SERVICE_RESULT:-success}}"
 [ "$result" = success ] && exit 0
 env_file="$(cd "$(dirname "$0")/../.." && pwd)/.env"
 url="$(grep -E '^ADMIN_WEBHOOK_URL=' "$env_file" | tail -1 | cut -d= -f2-)"
-message="見守りボタンの連携プログラムに異常があります: ${what} (${result})。LINE の通知は動いていますが、読み上げとバックアップが止まっているおそれがあります"
+message="見守りボタンの連携プログラムに異常があります: ${what} (${result})。LINE の通知は動いていますが、監視やバックアップなどが止まっているおそれがあります"
 logger -t mimamori-agent -p daemon.err "$message" 2> /dev/null || true
 echo "$message" >&2
 [ -n "$url" ] || exit 0

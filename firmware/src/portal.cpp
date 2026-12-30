@@ -21,7 +21,7 @@ std::string randomText(int length) {
 }  // namespace
 
 Portal::Portal(int64_t now)
-    : since_(now), touchedAt_(now), now_(now), ssid_("mimamori-" + randomText(NAME_LENGTH)), password_(randomText(PASSWORD_LENGTH)) {
+    : since_(now), touchedAt_(now), now_(now) {
   WiFi.persistent(false);
   WiFi.setAutoReconnect(false);  // つなぎ直しを繰り返すと、スマホ側の Wi-Fi が途切れる
   WiFi.mode(WIFI_STA);
@@ -46,6 +46,8 @@ std::string Portal::qr() const {
 }
 
 void Portal::open() {
+  ssid_ = "mimamori-" + randomText(NAME_LENGTH);  // 乱数は、無線を動かした後でないと予測されうる
+  password_ = randomText(PASSWORD_LENGTH);
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAP(ssid_.c_str(), password_.c_str(), CHANNEL, false, CLIENTS_MAX);
   dns_.start(DNS_PORT, "*", WiFi.softAPIP());  // どの名前も自分に向けると、スマホが設定ページを自動で開く
@@ -87,7 +89,7 @@ void Portal::tick(int64_t now) {
   now_ = now;
   if (step_ == Step::Preparing) {
     const int count = WiFi.scanComplete();
-    if (count == WIFI_SCAN_RUNNING && now - since_ < SCAN_MS) return;
+    if (count < 0 && now - since_ < SCAN_MS) return;  // 部品は 6 秒で「失敗」を返すが、検索は続いていて 6.5 秒ほどで終わる
     for (int i = 0; i < count; i++) {  // 電波の強い順に並んでいる
       const std::string name = WiFi.SSID(i).c_str();
       const bool known = std::any_of(found_.begin(), found_.end(), [&](const auto& f) { return f.first == name; });

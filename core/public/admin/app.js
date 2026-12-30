@@ -1,4 +1,5 @@
 import { qrImage } from "./qr.js";
+import { problems, problemsIn, tabs } from "./tabs.js";
 import { createWizard } from "./wizard.js";
 
 const REFRESH_MS = 15_000;
@@ -36,7 +37,6 @@ async function api(path, method = "GET", body) {
 }
 
 const when = (iso) => iso ? new Date(iso).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", weekday: "short", hour: "numeric", minute: "2-digit" }) : "まだありません";
-const minutesSince = (iso, now) => (Date.parse(now) - Date.parse(iso)) / 60_000;
 const button = (text, onclick, className = "quiet") => h("button", { type: "button", className, onclick }, text);
 const STATES = { sending: "送信中", notified: "返答待ち", replied: "返答あり", closed: "終了" };
 const KINDS = { first: "初回", renotify: "再通知", nudge: "再押下", share: "返答の知らせ", followup: "対応の確認" };
@@ -105,19 +105,37 @@ const DELETE_NOTES = {
   contacts: "この連絡先には通知が届かなくなります。過去の返答に残る名前は、保存期間が過ぎると消えます。",
   phones: "電話番号を消し、順番からも外します。", callers: "発信スマホの鍵は使えなくなります。", agents: "ホームラボの鍵は使えなくなります。",
 };
-/** 誤って消さないように、使わない設定にしたものだけに出す */
-const deleteButton = (kind, item) => !item.enabled && h("p", { className: "actions" }, button("消す", () => openDialog({
-  title: `「${item.name}」を消す`, ok: "消す", danger: true,
-  body: [h("p", {}, `${DELETE_NOTES[kind]}元に戻せません。`), h("p", { className: "sub" }, "ホームラボに書き出したバックアップには、その保存期間が過ぎるまで残ります。")],
-  onOk: () => api(`/${kind}/${item.id}`, "DELETE").then(() => null),
-}), "quiet red"));
+/** 誤って消さないための入力欄。決まった文字を入れたときだけ run を行う */
+const DELETE_WORD = "DELETE";
+function confirmDelete(run) {
+  const input = h("input", { autocomplete: "off", autocapitalize: "characters", spellcheck: false });
+  return {
+    el: h("label", {}, `消すときは、${DELETE_WORD} と入力してください`, input),
+    onOk: async () => {
+      if (input.value.normalize("NFKC").trim() !== DELETE_WORD) throw new Error(`${DELETE_WORD} と入力すると消せます。まだ消していません。`);
+      await run();
+      return null;
+    },
+  };
+}
+/** 誤って消さないように、使わない設定にしたものだけを消せる */
+function deleteButton(kind, item) {
+  if (item.enabled) return h("p", { className: "sub" }, "消すときは、先に「使う」を外して保存し、もう一度「変更」を開いてください。");
+  return h("p", { className: "actions" }, button("消す", () => {
+    const confirm = confirmDelete(() => api(`/${kind}/${item.id}`, "DELETE"));
+    openDialog({
+      title: `「${item.name}」を消す`, ok: "消す", danger: true, onOk: confirm.onOk,
+      body: [h("p", {}, `${DELETE_NOTES[kind]}元に戻せません。`), h("p", { className: "sub" }, "ホームラボに書き出したバックアップには、その保存期間が過ぎるまで残ります。"), confirm.el],
+    });
+  }, "quiet red"));
+}
 
 function editDialog(kind, item) {
   const name = field(kind === "devices" ? "M5 の名前 (通知に出ます)" : "名前", item.name);
   const enabled = check("使う", item.enabled);
   const sound = kind === "devices" ? check("ボタンを押したときと、返答が来たときに音を鳴らす", item.press_sound) : null;
   const note = sound && h("p", { className: "sub" }, "強盗などのときに気づかれないように、最初は鳴らさない設定です。変えた内容は、次の点検 (1 時間ごと) か、M5 の電源を入れ直したときに反映されます。通信できないときの昼間の警報は、この設定に関わらず鳴ります。");
-  const stop = kind === "devices" && h("p", { className: "sub" }, "「使う」を外すと、返答待ちの通知、再通知、電話、読み上げも終わります。");
+  const stop = kind === "devices" && h("p", { className: "sub" }, "「使う」を外すと、返答待ちの通知、再通知、電話も終わります。");
   openDialog({
     title: `「${item.name}」の変更`, body: [name.el, sound?.el, note, enabled.el, stop, deleteButton(kind, item)].filter(Boolean), ok: "保存",
     onOk: () => api(`/${kind}/${item.id}`, "PATCH", { name: name.input.value, ...(sound && { press_sound: sound.input.checked }), enabled: enabled.input.checked }).then(() => null),
@@ -162,7 +180,7 @@ function phoneRoutesDialog(device, phones) {
   openDialog({
     title: `「${device.name}」で電話をかける順番`, ok: usable.length ? "保存" : null,
     body: usable.length ? [h("p", { className: "sub" }, "LINE で返答がないときに、上から順にかけます。"), ...selects.map((s, i) => h("label", { className: "route" }, `${i + 1} 番目`, s))]
-      : [h("p", {}, "先に「電話」で掛け先を追加してください。")],
+      : [h("p", {}, "先に「電話の掛け先」で掛け先を追加してください。")],
     onOk: async () => {
       const ids = selects.map((s) => s.value).filter(Boolean);
       if (new Set(ids).size !== ids.length) throw new Error("同じ人を 2 回選んでいます。");
@@ -190,7 +208,7 @@ function hookRoutesDialog(device, hooks) {
   const rows = hooks.filter((x) => x.enabled || device.hooks.includes(x.id)).map((x) => ({ id: x.id, ...check(x.name, device.hooks.includes(x.id)) }));
   openDialog({
     title: `「${device.name}」の外部連携`, ok: rows.length ? "保存" : null,
-    body: rows.length ? [h("p", { className: "sub" }, "この端末の通知で呼ぶ連携先を選びます。"), ...rows.map((r) => r.el)] : [h("p", {}, "先に「外部連携」で連携先を追加してください。")],
+    body: rows.length ? [h("p", { className: "sub" }, "この端末の通知で呼ぶ連携先を選びます。"), ...rows.map((r) => r.el)] : [h("p", {}, "先に「共通」のタブの「外部連携」で連携先を追加してください。")],
     onOk: () => api(`/devices/${device.id}/hooks`, "PUT", rows.filter((r) => r.input.checked).map((r) => r.id)).then(() => null),
   });
 }
@@ -240,9 +258,10 @@ function hookTargetDialog(hook) {
   });
 }
 function hookDeleteDialog(hook) {
+  const confirm = confirmDelete(() => api(`/hooks/${hook.id}`, "DELETE"));
   openDialog({
-    title: "連携先を消す", ok: "消す", danger: true, body: [h("p", {}, `「${hook.name}」を消します。元に戻すには、登録し直す必要があります。`)],
-    onOk: () => api(`/hooks/${hook.id}`, "DELETE").then(() => null),
+    title: "連携先を消す", ok: "消す", danger: true, body: [h("p", {}, `「${hook.name}」を消します。元に戻すには、登録し直す必要があります。`), confirm.el],
+    onOk: confirm.onOk,
   });
 }
 function hookTestDialog(hook) {
@@ -264,7 +283,7 @@ function drillDialog(device) {
 function closeDialog(event) {
   openDialog({
     title: "対応済みにする", ok: "対応済みにする",
-    body: [h("p", {}, `「${event.device}」の通知 #${event.number} を終わらせ、再通知と読み上げを止めます。通知を受け取った人にも、対応済みになったことを知らせます。本人の無事を確かめてから押してください。`)],
+    body: [h("p", {}, `「${event.device}」の通知 #${event.number} を終わらせ、再通知と電話を止めます。通知を受け取った人にも、対応済みになったことを知らせます。本人の無事を確かめてから押してください。`)],
     onOk: () => api(`/events/${event.event_id}/close`, "POST", {}).then(() => null),
   });
 }
@@ -343,28 +362,27 @@ const ACTIONS = {
 for (const b of document.querySelectorAll("[data-action]")) b.onclick = ACTIONS[b.dataset.action];
 $("dialog-cancel").onclick = () => $("dialog").close();
 
-function problems(s) {
-  const list = [];
-  for (const d of s.devices.filter((x) => x.enabled)) {
-    if (!d.routes.some((r) => r.tier === "primary")) list.push(`「${d.name}」の通知先が決まっていません`);
-    if (d.last_check_at && minutesSince(d.last_check_at, s.now) > s.check_silent_minutes) list.push(`「${d.name}」の点検が届いていません`);
-  }
-  for (const a of s.agents.filter((x) => x.enabled && x.last_seen_at)) if (minutesSince(a.last_seen_at, s.now) > 15) list.push(`「${a.name}」との接続が途絶えています`);
-  for (const c of s.callers.filter((x) => x.enabled && x.last_seen_at)) if (minutesSince(c.last_seen_at, s.now) > 15) list.push(`「${c.name}」との接続が途絶えています。電話がかかりません`);
-  for (const p of s.phones.filter((x) => x.enabled && x.last4 === null)) list.push(`「${p.name}」の電話番号を読み取れません`);
-  if (s.devices.some((d) => d.enabled && d.phones.length) && !s.callers.some((c) => c.enabled)) list.push("電話の順番を決めていますが、使える発信スマホがありません");
-  if (s.callers.some((c) => c.enabled)) {
-    const usable = new Set(s.phones.filter((p) => p.enabled).map((p) => p.id));
-    if (!usable.size) list.push("発信スマホを登録していますが、電話の掛け先がありません。電話はかかりません。「電話」の「掛け先を追加」で登録してください");
-    else for (const d of s.devices.filter((x) => x.enabled && !x.phones.some((id) => usable.has(id)))) list.push(`「${d.name}」に電話の掛け先が決まっていません。電話はかかりません。端末の「電話」で選んでください`);
-  }
-  for (const c of s.contacts.filter((x) => x.enabled && x.lost)) list.push(`「${c.name}」に LINE が届きません。ブロックを解除してもらうか、グループに招待し直してください`);
-  for (const x of s.hooks.filter((x) => x.enabled && x.host === null)) list.push(`外部連携「${x.name}」の送り先を読み取れません。登録し直してください`);
-  if (!s.webhook_ok) list.push("管理者への通知が届いていません");
-  if (s.line.used !== null && s.line.used >= s.line.warn) list.push("LINE の送信数が残り少なくなっています");
-  return list;
-}
 const empty = (text) => h("li", { className: "sub" }, text);
+
+/** 選んだタブは URL の # に残し、読み直しても同じ家を開く */
+function renderTabs(s, list, current, bad) {
+  const select = (id) => { history.replaceState(null, "", `#${id}`); render(s); };
+  const focused = $("tabs").contains(document.activeElement);
+  $("tabs").replaceChildren(...list.map((t, i) => {
+    const count = problemsIn(t, bad).length;
+    return h("button", {
+      type: "button", id: `tab-${t.id}`, role: "tab", "aria-selected": String(t === current), "aria-controls": "panel", tabIndex: t === current ? 0 : -1,
+      onclick: () => select(t.id),
+      onkeydown: (ev) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+        if (step) { ev.preventDefault(); select(list[(i + step + list.length) % list.length].id); }
+      },
+    }, t.name, count > 0 && h("span", { className: "count" }, `確認 ${count}`));
+  }));
+  if (focused) $(`tab-${current.id}`).focus();
+  $("panel").setAttribute("aria-labelledby", `tab-${current.id}`);
+  for (const el of document.querySelectorAll("[data-tab]")) el.hidden = (el.dataset.tab === "common") !== (current.id === "common");
+}
 
 function render(s) {
   const waiting = s.events.filter((e) => isOpen(e) && !e.drill);
@@ -376,16 +394,20 @@ function render(s) {
   $("open").replaceChildren(...waiting.map((e) => h("article", {}, h("h2", {}, `「${e.device}」のボタンが押されました`),
     h("p", {}, `${when(e.pressed_at)}  #${e.number}  ${STATES[e.state]}`), h("p", { className: "actions" }, button("対応済みにする", () => closeDialog(e), "alarm")))));
 
+  const list = tabs(s);
+  const tab = list.find((t) => `#${t.id}` === location.hash) ?? list[0];
+  renderTabs(s, list, tab, bad);
+  const here = problemsIn(tab, bad);
   $("now").replaceChildren(
-    h("dt", {}, "確かめること"), h("dd", {}, ...(bad.length ? bad.map((b) => h("div", { className: "bad" }, b)) : ["ありません"])),
-    h("dt", {}, "LINE の送信数"), h("dd", {}, s.line.used === null ? "まだ調べていません" : `今月 ${s.line.used} 通`),
+    h("dt", {}, "確かめること"), h("dd", {}, ...(here.length ? here.map((b) => h("div", { className: "bad" }, b.text)) : ["ありません"])),
+    ...(tab.id === "common" ? [h("dt", {}, "LINE の送信数"), h("dd", {}, s.line.used === null ? "まだ調べていません" : `今月 ${s.line.used} 通`)] : []),
     h("dt", {}, "表示した時刻"), h("dd", {}, when(s.now)));
 
   const names = new Map(s.contacts.map((c) => [c.id, c.name]));
   const phoneNames = new Map(s.phones.map((p) => [p.id, p.name]));
   const hookNames = new Map(s.hooks.map((x) => [x.id, x.name]));
   const tier = (d, t) => d.routes.filter((r) => r.tier === t).map((r) => names.get(r.contact_id)).join("、") || "なし";
-  $("devices").replaceChildren(...(s.devices.length ? s.devices.map((d) => h("li", { className: d.enabled ? "" : "off" },
+  $("devices").replaceChildren(...(tab.devices.length ? tab.devices.map((d) => h("li", { className: d.enabled ? "" : "off" },
     h("div", {}, h("p", {}, h("strong", {}, d.name)),
       h("p", { className: "sub" }, `主な連絡先: ${tier(d, "primary")} / 予備: ${tier(d, "backup")}`),
       d.phones.length > 0 && h("p", { className: "sub" }, `電話の順番: ${d.phones.map((id) => phoneNames.get(id)).join(" → ")}`),
@@ -393,15 +415,15 @@ function render(s) {
       h("p", { className: "sub" }, `最後の点検: ${when(d.last_check_at)}${d.last_check ? `、電波 ${d.last_check.rssi} dBm${d.last_check.battery === null ? "" : `、電池 ${d.last_check.battery}%`}、版 ${d.last_check.firmware}` : ""}`),
       h("p", { className: "sub" }, `押したときの音: ${d.press_sound ? "鳴らす" : "鳴らさない"}`)),
     h("div", { className: "actions" }, button("通知先", () => routesDialog(d, s.contacts)), button("電話", () => phoneRoutesDialog(d, s.phones)), button("連携", () => hookRoutesDialog(d, s.hooks)), d.enabled && button("訓練", () => drillDialog(d), "quiet red"), button("変更", () => editDialog("devices", d)))))
-    : [empty("端末はまだありません。先に連絡先を追加してから、端末を追加してください。")]));
+    : [empty(s.devices.length ? "通知先が決まっていない端末はありません。" : "端末はまだありません。「順番に設定する」から始めてください。")]));
 
-  $("contacts").replaceChildren(...(s.contacts.length ? s.contacts.map((c) => h("li", { className: c.enabled ? "" : "off" },
+  $("contacts").replaceChildren(...(tab.contacts.length ? tab.contacts.map((c) => h("li", { className: c.enabled ? "" : "off" },
     h("div", {}, h("strong", {}, c.name), h("p", { className: "sub" }, c.kind === "line_group" ? "LINE グループ" : "LINE 個人")),
-    h("div", { className: "actions" }, button("変更", () => editDialog("contacts", c))))) : [empty("連絡先はまだありません。")]));
+    h("div", { className: "actions" }, button("変更", () => editDialog("contacts", c))))) : [empty(s.contacts.length ? "使っていない連絡先はありません。" : "連絡先はまだありません。")]));
 
-  $("phones").replaceChildren(...(s.phones.length ? s.phones.map((p) => h("li", { className: p.enabled ? "" : "off" },
+  $("phones").replaceChildren(...(tab.phones.length ? tab.phones.map((p) => h("li", { className: p.enabled ? "" : "off" },
     h("div", {}, h("strong", {}, p.name), h("p", { className: "sub" }, `${p.last4 === null ? "番号を読み取れません" : `末尾 ${p.last4}`}${p.monthly ? "、毎月 1 日に試す" : ""}`)),
-    h("div", { className: "actions" }, p.enabled && button("試す", () => testCallDialog(p), "quiet red"), button("変更", () => phoneDialog(p))))) : [empty("掛け先はまだありません。")]));
+    h("div", { className: "actions" }, p.enabled && button("試す", () => testCallDialog(p), "quiet red"), button("変更", () => phoneDialog(p))))) : [empty(tab.id === "unset" && s.phones.length ? "使っていない掛け先はありません。" : "掛け先はまだありません。")]));
 
   $("callers").replaceChildren(...(s.callers.length ? s.callers.map((c) => h("li", { className: c.enabled ? "" : "off" },
     h("div", {}, h("strong", {}, c.name), h("p", { className: "sub" }, `最後の接続: ${when(c.last_seen_at)}${c.status ? `、電池 ${c.status.battery}%${c.status.charging ? " (充電中)" : ""}、${c.status.in_service ? "電波あり" : "圏外"}` : ""}`),
@@ -422,7 +444,8 @@ function render(s) {
     h("div", {}, h("strong", {}, a.name), h("p", { className: "sub" }, `最後の接続: ${when(a.last_seen_at)}`)),
     h("div", { className: "actions" }, button("変更", () => editDialog("agents", a))))) : [empty("つながっているホームラボはありません。なくても LINE の通知は動きます。")]));
 
-  $("history").replaceChildren(...(s.events.length ? s.events.map((e) => h("li", {},
+  const events = s.events.filter((e) => tab.devices.some((d) => d.id === e.device_id));
+  $("history").replaceChildren(...(events.length ? events.map((e) => h("li", {},
     h("div", {}, h("p", {}, e.drill && h("span", { className: "drill" }, "訓練 "), h("strong", {}, `#${e.number} ${e.device}`), `  ${when(e.pressed_at)}`),
       ...e.replies.map((r) => h("p", {}, `${when(r.at)}  ${r.text}`)),
       h("p", { className: "sub" }, e.deliveries.map((d) => `${d.contact}: ${KINDS[d.kind]} ${RESULTS[d.status]}${d.error ? ` (${d.error})` : ""}`).join("、") || "送信なし"),

@@ -15,15 +15,37 @@
 </header>
 <main>
   <section id="open" aria-label="返答待ちの通知" hidden></section>
+  <div id="tabs" role="tablist" aria-label="家ごとの表示"></div>
+  <div id="panel" role="tabpanel">
   <section aria-labelledby="h-now"><div class="head"><h2 id="h-now">今の状態</h2><button type="button" data-action="wizard">順番に設定する</button></div><dl id="now"></dl></section>
-  <section aria-labelledby="h-devices">
+  <section data-tab="home" aria-labelledby="h-devices">
     <div class="head"><h2 id="h-devices">端末</h2><button type="button" data-action="add-device">端末を追加</button></div>
     <ul id="devices" class="rows"></ul>
   </section>
-  <section aria-labelledby="h-contacts">
+  <section data-tab="home" aria-labelledby="h-contacts">
     <div class="head"><h2 id="h-contacts">連絡先</h2><button type="button" data-action="add-contact">連絡先を追加</button></div>
+    <p class="sub">新しく追加したものは、端末の「通知先」で選ぶまで「未設定」のタブに出ます。</p>
     <ul id="contacts" class="rows"></ul>
-    <h3>LINE 用アイコン</h3>
+  </section>
+  <section data-tab="home" aria-labelledby="h-phones">
+    <div class="head"><h2 id="h-phones">電話の掛け先</h2><button type="button" data-action="add-phone">掛け先を追加</button></div>
+    <p class="sub">LINE で返答がないときに、発信スマホから順番に電話をかけます。新しく追加したものは、端末の「電話」で選ぶまで「未設定」のタブに出ます。</p>
+    <ul id="phones" class="rows"></ul>
+  </section>
+  <section data-tab="home" aria-labelledby="h-history"><h2 id="h-history">履歴</h2><ol id="history" class="rows"></ol></section>
+  <section data-tab="common" aria-labelledby="h-callers">
+    <div class="head"><h2 id="h-callers">発信スマホ</h2><button type="button" data-action="add-caller">発信スマホを追加</button></div>
+    <ul id="callers" class="rows"></ul>
+    <h3>試しの発信</h3>
+    <ul id="phone-tests" class="rows"></ul>
+  </section>
+  <section data-tab="common" aria-labelledby="h-hooks">
+    <div class="head"><h2 id="h-hooks">外部連携</h2><button type="button" data-action="add-hook">連携先を追加</button></div>
+    <p class="sub">ボタンが押されたときなどに、ほかのサービスや自作のシステムの API を呼びます。使わなくても LINE の通知は動きます。</p>
+    <ul id="hooks" class="rows"></ul>
+  </section>
+  <section data-tab="common" aria-labelledby="h-icons">
+    <h2 id="h-icons">LINE 用アイコン</h2>
     <p class="sub">押すと画像を保存します。LINE グループや公式アカウントの画像に使えます。</p>
     <ul class="icons">
       <li><a href="/admin/line-icon-green.png" download="mimamori-line-icon-green.png" aria-label="緑のアイコンをダウンロード"><img src="/admin/line-icon-green.png" alt="" width="56" height="56" loading="lazy">緑</a></li>
@@ -38,28 +60,14 @@
       <li><a href="/admin/line-icon-gray.png" download="mimamori-line-icon-gray.png" aria-label="灰のアイコンをダウンロード"><img src="/admin/line-icon-gray.png" alt="" width="56" height="56" loading="lazy">灰</a></li>
     </ul>
   </section>
-  <section aria-labelledby="h-phones">
-    <div class="head"><h2 id="h-phones">電話</h2><button type="button" data-action="add-phone">掛け先を追加</button></div>
-    <p class="sub">LINE で返答がないときに、発信スマホから順番に電話をかけます。使わなくても LINE の通知は動きます。</p>
-    <ul id="phones" class="rows"></ul>
-    <div class="head"><h3>発信スマホ</h3><button type="button" class="quiet" data-action="add-caller">発信スマホを追加</button></div>
-    <ul id="callers" class="rows"></ul>
-    <h3>試しの発信</h3>
-    <ul id="phone-tests" class="rows"></ul>
-  </section>
-  <section aria-labelledby="h-hooks">
-    <div class="head"><h2 id="h-hooks">外部連携</h2><button type="button" data-action="add-hook">連携先を追加</button></div>
-    <p class="sub">ボタンが押されたときなどに、ほかのサービスや自作のシステムの API を呼びます。使わなくても LINE の通知は動きます。</p>
-    <ul id="hooks" class="rows"></ul>
-  </section>
-  <section aria-labelledby="h-history"><h2 id="h-history">履歴</h2><ol id="history" class="rows"></ol></section>
-  <section aria-labelledby="h-system">
+  <section data-tab="common" aria-labelledby="h-system">
     <div class="head"><h2 id="h-system">ホームラボ・控え</h2><button type="button" data-action="add-agent">ホームラボを追加</button></div>
     <ul id="agents" class="rows"></ul>
     <p class="actions"><a href="/admin/api/backup" download="mimamori-backup.json">設定と履歴を書き出す</a>
     <button type="button" class="quiet" data-action="restore">書き出した内容に戻す</button>
     <button type="button" class="quiet" data-action="test-notice">管理者への通知を試す</button></p>
   </section>
+  </div>
 </main>
 <dialog id="dialog" aria-labelledby="dialog-title"><form method="dialog"><h2 id="dialog-title"></h2><div id="dialog-body"></div>
 <p id="dialog-error" role="alert"></p><p class="actions"><button type="submit" id="dialog-ok"></button><button type="button" class="quiet" id="dialog-cancel">閉じる</button></p></form></dialog>

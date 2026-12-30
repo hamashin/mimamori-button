@@ -24,7 +24,8 @@ def ask() -> dict:
     host = input("コアのホスト名 (例 mimamori.example.com): ").strip().removeprefix("https://").rstrip("/")
     bearer = getpass.getpass("端末の鍵 (管理画面で発行。入力しても表示されません): ").strip()
     wifi = []
-    print(f"Wi-Fi を {WIFI_MAX} 件まで登録できます (2.4GHz だけ)。渡す先の家の分も入れてください。")
+    print(f"Wi-Fi を {WIFI_MAX} 件まで登録できます (2.4GHz だけ)。")
+    print("空のままでも進めます。登録済みの Wi-Fi はそのまま残り、1 件もなければ、M5 の画面に出る QR コードからスマホで設定できます。")
     while len(wifi) < WIFI_MAX:
         ssid = input(f"Wi-Fi {len(wifi) + 1} の名前 (終わるときは空のまま Enter): ")
         if not ssid:
@@ -71,7 +72,7 @@ def main() -> None:
         error = send(port, config)
     if error:
         sys.exit(f"書き込めませんでした: {error}")
-    print("書き込みました。M5 が再起動し、画面に「つながっています」と出れば完了です。")
+    print("書き込みました。M5 が再起動し、画面に「つながっています」と出れば完了です。QR コードが出たら、スマホのカメラで読み取って Wi-Fi を設定してください。")
 
 
 if __name__ == "__main__":

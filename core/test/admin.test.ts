@@ -150,11 +150,13 @@ describe("通知の操作", () => {
     });
   });
 
-  it("履歴は新しい順に 50 件まで", async () => {
-    const d = await seedHome(ctx, ["G1"]);
-    for (let i = 0; i < 52; i++) await ctx.stub.createEvent(d.id, eventInput({ drill: true }));
+  it("履歴は新しい順に、端末ごとに 30 件まで。ほかの家の訓練に押し出されない", async () => {
+    const quiet = await seedHome(ctx, ["G1"]), busy = await seedHome(ctx, ["G2"]);
+    await ctx.stub.createEvent(quiet.id, eventInput({ drill: true }));
+    for (let i = 0; i < 32; i++) await ctx.stub.createEvent(busy.id, eventInput({ drill: true }));
     const { events } = await state();
-    expect([events.length, events[0].number, events[49].number]).toEqual([50, 52, 3]);
+    expect([events.length, events[0].number, events[0].device_id, events[29].number]).toEqual([31, 33, busy.id, 4]);
+    expect([events[30].number, events[30].device_id]).toEqual([1, quiet.id]);
   });
 
   it("使わない設定にしたものだけを消せる", async () => {
