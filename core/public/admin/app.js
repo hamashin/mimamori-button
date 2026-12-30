@@ -105,12 +105,30 @@ const DELETE_NOTES = {
   contacts: "この連絡先には通知が届かなくなります。過去の返答に残る名前は、保存期間が過ぎると消えます。",
   phones: "電話番号を消し、順番からも外します。", callers: "発信スマホの鍵は使えなくなります。", agents: "ホームラボの鍵は使えなくなります。",
 };
-/** 誤って消さないように、使わない設定にしたものだけに出す */
-const deleteButton = (kind, item) => !item.enabled && h("p", { className: "actions" }, button("消す", () => openDialog({
-  title: `「${item.name}」を消す`, ok: "消す", danger: true,
-  body: [h("p", {}, `${DELETE_NOTES[kind]}元に戻せません。`), h("p", { className: "sub" }, "ホームラボに書き出したバックアップには、その保存期間が過ぎるまで残ります。")],
-  onOk: () => api(`/${kind}/${item.id}`, "DELETE").then(() => null),
-}), "quiet red"));
+/** 誤って消さないための入力欄。決まった文字を入れたときだけ run を行う */
+const DELETE_WORD = "DELETE";
+function confirmDelete(run) {
+  const input = h("input", { autocomplete: "off", autocapitalize: "characters", spellcheck: false });
+  return {
+    el: h("label", {}, `消すときは、${DELETE_WORD} と入力してください`, input),
+    onOk: async () => {
+      if (input.value.normalize("NFKC").trim() !== DELETE_WORD) throw new Error(`${DELETE_WORD} と入力すると消せます。まだ消していません。`);
+      await run();
+      return null;
+    },
+  };
+}
+/** 誤って消さないように、使わない設定にしたものだけを消せる */
+function deleteButton(kind, item) {
+  if (item.enabled) return h("p", { className: "sub" }, "消すときは、先に「使う」を外して保存し、もう一度「変更」を開いてください。");
+  return h("p", { className: "actions" }, button("消す", () => {
+    const confirm = confirmDelete(() => api(`/${kind}/${item.id}`, "DELETE"));
+    openDialog({
+      title: `「${item.name}」を消す`, ok: "消す", danger: true, onOk: confirm.onOk,
+      body: [h("p", {}, `${DELETE_NOTES[kind]}元に戻せません。`), h("p", { className: "sub" }, "ホームラボに書き出したバックアップには、その保存期間が過ぎるまで残ります。"), confirm.el],
+    });
+  }, "quiet red"));
+}
 
 function editDialog(kind, item) {
   const name = field(kind === "devices" ? "M5 の名前 (通知に出ます)" : "名前", item.name);
@@ -240,9 +258,10 @@ function hookTargetDialog(hook) {
   });
 }
 function hookDeleteDialog(hook) {
+  const confirm = confirmDelete(() => api(`/hooks/${hook.id}`, "DELETE"));
   openDialog({
-    title: "連携先を消す", ok: "消す", danger: true, body: [h("p", {}, `「${hook.name}」を消します。元に戻すには、登録し直す必要があります。`)],
-    onOk: () => api(`/hooks/${hook.id}`, "DELETE").then(() => null),
+    title: "連携先を消す", ok: "消す", danger: true, body: [h("p", {}, `「${hook.name}」を消します。元に戻すには、登録し直す必要があります。`), confirm.el],
+    onOk: confirm.onOk,
   });
 }
 function hookTestDialog(hook) {
