@@ -22,6 +22,12 @@ describe("loadConfig", () => {
     expect(configProblems({ ...validEnv, REPLY_LABELS: "見ました,向かいます", FOLLOWUP_MINUTES: "0" })).toEqual([]);
   });
 
+  it("説明書の URL は、空なら案内せず、https でなければ知らせて使わない", () => {
+    expect(loadConfig(validEnv).manualUrl).toBe("https://example.com/manual.pdf");
+    expect([configProblems({ ...validEnv, MANUAL_URL: "" }), loadConfig({ ...validEnv, MANUAL_URL: "" }).manualUrl]).toEqual([[], ""]);
+    expect([configProblems({ ...validEnv, MANUAL_URL: "http://example.com/a" }), loadConfig({ ...validEnv, MANUAL_URL: "http://example.com/a" }).manualUrl]).toEqual([["MANUAL_URL"], ""]);
+  });
+
   it("不足した項目名をすべて示し、値は示さない", () => {
     let message = "";
     try { loadConfig({ ...validEnv, LINE_CHANNEL_SECRET: "", ADMIN_WEBHOOK_URL: "" }); } catch (e) { message = String(e); }

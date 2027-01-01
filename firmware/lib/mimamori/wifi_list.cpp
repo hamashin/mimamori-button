@@ -21,6 +21,8 @@ WifiList mergeWifi(const WifiList& old, const Wifi& added, bool keep) {
   return list;
 }
 
+std::string pageQr(const std::string& ip) { return "HTTP://" + ip + "/"; }
+
 std::string wifiQr(const std::string& ssid, const std::string& password) {
   return "WIFI:T:WPA;S:" + escape(ssid) + ";P:" + escape(password) + ";;";
 }

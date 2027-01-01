@@ -136,6 +136,9 @@ int main() {
     CHECK((mergeWifi(old, {"b", "9"}, true) == WifiList{{"b", "9"}, {"a", "1"}, {"c", "3"}}));
   });
   test("Wi-Fi の QR コードは、記号を区別できる形にする", [] {
+    CHECK(wifiQr(std::string(SETUP_NAME_HEAD) + std::string(SETUP_NAME_LENGTH, 'a'), std::string(SETUP_PASSWORD_LENGTH, 'a')).size() <= 32);  // 32 文字までなら、マスの大きい版 2 に収まる
+    CHECK(SETUP_PASSWORD_LENGTH >= 8);  // WPA2 の下限
+    CHECK(pageQr("192.168.4.1") == "HTTP://192.168.4.1/");  // 大文字と数字だけの 25 文字までなら、さらに大きい版 1 に収まる
     CHECK(wifiQr("mimamori-1", "abc") == "WIFI:T:WPA;S:mimamori-1;P:abc;;");
     CHECK(wifiQr("a;b", "c:\\,\"") == "WIFI:T:WPA;S:a\\;b;P:c\\:\\\\\\,\\\";;");
   });

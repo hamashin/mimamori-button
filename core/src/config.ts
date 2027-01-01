@@ -8,7 +8,7 @@ export interface Config {
   callStartMinutes: number; callRingSeconds: number; callAnswerWaitSeconds: number; callRoundPauseSeconds: number; callRounds: number;
   callPollSeconds: number; callWatchSeconds: number; callerSilentMinutes: number; callerBatteryWarn: number; simRemindDays: number;
   hookMax: number; hookRetryMinutes: number; hookTimeoutSeconds: number;
-  accessTeamDomain: string; accessAud: string;
+  accessTeamDomain: string; accessAud: string; manualUrl: string;
 }
 
 const REQUIRED = ["LINE_CHANNEL_ACCESS_TOKEN", "LINE_CHANNEL_SECRET", "ENCRYPTION_KEY", "ADMIN_WEBHOOK_URL"] as const;
@@ -59,6 +59,9 @@ function parse(env: Settings): { config: Config; missing: string[]; defaulted: s
     defaulted.push(key);
     return DEFAULTS[key];
   };
+  const manualUrl = env.MANUAL_URL?.trim() ?? "";
+  const manualOk = !manualUrl || /^https:\/\/[^\s/]+\/\S*$/.test(manualUrl);
+  if (!manualOk) defaulted.push("MANUAL_URL");
   const config: Config = {
     lineToken: env.LINE_CHANNEL_ACCESS_TOKEN, lineSecret: env.LINE_CHANNEL_SECRET,
     encryptionKey: env.ENCRYPTION_KEY, adminWebhookUrl: env.ADMIN_WEBHOOK_URL,
@@ -81,7 +84,7 @@ function parse(env: Settings): { config: Config; missing: string[]; defaulted: s
     hookMax: int("HOOK_MAX", 1, 100),
     hookRetryMinutes: int("HOOK_RETRY_MINUTES", 1, 1440),
     hookTimeoutSeconds: int("HOOK_TIMEOUT_SECONDS", 1, 30),
-    accessTeamDomain: env.ACCESS_TEAM_DOMAIN ?? "", accessAud: env.ACCESS_AUD ?? "",
+    accessTeamDomain: env.ACCESS_TEAM_DOMAIN ?? "", accessAud: env.ACCESS_AUD ?? "", manualUrl: manualOk ? manualUrl : "",
   };
   // 返答ボタンにない文だと、尋ね直す働きが黙って止まる
   if (config.followupMinutes && !config.replyLabels.includes(config.ackLabel) && !defaulted.includes("ACK_LABEL")) defaulted.push("ACK_LABEL");

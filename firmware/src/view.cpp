@@ -8,7 +8,7 @@ using mimamori::Sound;
 
 namespace {
 constexpr int WIDTH = 240, HEIGHT = 135, MARGIN = 6, GAP = 6;
-constexpr uint8_t BRIGHT = 200, DIM = 15;
+constexpr uint8_t BRIGHT = 200, QR_BRIGHT = 70, DIM = 15;  // QR コードは、明るいと白く飛んでカメラで読めない
 constexpr uint32_t DIM_AFTER_MS = 30000;
 constexpr uint16_t rgb(uint32_t c) { return ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F); }
 constexpr uint16_t C_BLACK = rgb(0x111827), C_WHITE = rgb(0xFFFFFF), C_RED = rgb(0xB91C1C), C_GREEN = rgb(0x166534), C_BLUE = rgb(0x1D4ED8),
@@ -76,7 +76,7 @@ void View::page(uint16_t back, uint16_t fore, const std::vector<Line>& lines, bo
 }
 
 void View::qrPage(const std::string& qr, const std::vector<std::string>& guide) {
-  constexpr int QR_VERSION = 3, LINE = SMALL + GAP;  // 版 3 なら 1 マスが 4 ドットになり、離れても読み取れる
+  constexpr int QR_VERSION = 1, LINE = SMALL + GAP;  // 内容が入るいちばん小さい版を、部品が選ぶ。版が小さいほど、マスは大きい
   canvas_.fillSprite(C_WHITE);
   canvas_.qrcode(qr.c_str(), 0, 0, HEIGHT, QR_VERSION, false);
   canvas_.setFont(font(SMALL));
@@ -128,7 +128,7 @@ void View::draw(const State& s, uint32_t now) {
       case Screen::DrillReady: page(C_PURPLE, C_WHITE, {{"大きいボタンを", MIDDLE}, {"押してください", MIDDLE}}, true); break;
     }
   }
-  M5.Display.setBrightness(quiet && !s.checkFailed && now - changedAt_ > DIM_AFTER_MS ? DIM : BRIGHT);
+  M5.Display.setBrightness(quiet && !s.checkFailed && now - changedAt_ > DIM_AFTER_MS ? DIM : s.qr.empty() ? BRIGHT : QR_BRIGHT);
 }
 
 void View::play(Sound sound) {

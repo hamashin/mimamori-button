@@ -356,7 +356,7 @@ export class Core extends DurableObject<Env> {
   }
 
   private async helpMessage(): Promise<string> {
-    return helpText(this.allLabels(), await this.phone.callerNumbers());
+    return helpText(this.allLabels(), await this.phone.callerNumbers(), this.config.manualUrl);
   }
 
   /** 尋ねた連絡先を通知先にしている端末だけの状態を答える。登録していない相手には答えない */

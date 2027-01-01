@@ -247,7 +247,10 @@ describe("使い方の案内", () => {
 ・確認しました #12
 ・電話します #12
 ・向かいます #12
-・対応しました #12`;
+・対応しました #12
+
+使い方の説明書
+https://example.com/manual.pdf`;
   const user = { type: "user", userId: "U1" };
   const seedUser = () => sqlOf(ctx.stub, "UPDATE contacts SET kind='line_user'");
   const mention = (text: string, isSelf: boolean) => webhook([{ type: "message", webhookEventId: crypto.randomUUID(), replyToken: "rt", source: group("G1"),

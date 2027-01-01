@@ -27,6 +27,7 @@ const bindings = {
   CALL_ROUND_PAUSE_SECONDS: "120",
   CALL_ROUNDS: "3",
   CALL_POLL_SECONDS: "10",
+  MANUAL_URL: "https://example.com/manual.pdf",
   CALL_WATCH_SECONDS: "3",
   CALLER_SILENT_MINUTES: "15",
   CALLER_BATTERY_WARN: "30",
