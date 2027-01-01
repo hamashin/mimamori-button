@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>見守りボタンの更新</title>
+<style>
+  :root { color-scheme: light; }
+  body { max-width: 34rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; font: 16px/1.7 "Hiragino Sans", "Yu Gothic UI", Meiryo, sans-serif; color: #1f2933; background: #fff; }
+  h1 { font-size: 1.4rem; margin: 0 0 .5rem; }
+  button { font: inherit; font-weight: 600; padding: .7rem 1.4rem; margin: 0 .5rem .5rem 0; border: 0; border-radius: 6px; background: #14599c; color: #fff; }
+  button.back { background: #52606d; }
+  button:disabled { background: #9aa5b1; }
+  progress { width: 100%; height: 1.2rem; }
+  #result { min-height: 3.4em; font-weight: 600; }
+  #log { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 Consolas, monospace; }
+  .bad { color: #b42318; } .good { color: #176b3a; }
+</style>
+</head>
+<body>
+<h1>見守りボタンの更新</h1>
+<p>見守りボタンとして使っている M5StickS3 のプログラムを新しくします。<strong>登録した Wi-Fi と鍵は残ります。</strong></p>
+<ol>
+  <li>パソコンの Chrome か Edge でこのページを開き、M5 を USB ケーブルでつなぎます。</li>
+  <li>下のボタンを押し、一覧から「USB JTAG/serial debug unit」を選びます。</li>
+  <li>「書き込みました」と出るまで、ケーブルを抜かずに待ちます。</li>
+</ol>
+<p><strong>書き込みの間は、緊急通知を送れません。</strong>新品の M5 の最初の設定には使えません。</p>
+<p id="buttons"></p>
+<progress id="bar" max="100" value="0" hidden></progress>
+<p id="result" role="status">準備しています…</p>
+<details><summary>くわしい記録</summary><div id="log"></div></details>
+<script type="module">
+/* esptool-js (Apache-2.0) https://github.com/espressif/esptool-js */
+/*ESPTOOL*/
+const IMAGES = /*IMAGES*/;
+const APP_ADDRESS = 0x10000;  // プログラムの場所だけに書く。Wi-Fi と鍵は 0x9000 にあり、触れない
+const APP_MAX = 0x330000, ESP_IMAGE = 0xE9, BAUD = 460800;
+const $ = (id) => document.getElementById(id);
+const show = (text, kind = "") => { $("result").textContent = text; $("result").className = kind; };
+const log = (text) => { $("log").textContent += text; };
+const terminal = { clean() {}, write: log, writeLine: (text) => log(text + "\n") };
+
+const unpack = async ({ version, sha256, data }) => {
+  const packed = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  const bytes = new Uint8Array(await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
+  const hash = [...new Uint8Array(await crypto.subtle.digest("SHA-256", bytes))].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (hash !== sha256 || bytes[0] !== ESP_IMAGE || bytes.length > APP_MAX) throw new Error(`${version} の中身が壊れています。ダウンロードし直してください`);
+  return { version, bytes };
+};
+
+const write = async ({ version, bytes }) => {
+  let transport, started = false;
+  const buttons = [...document.querySelectorAll("button")];
+  buttons.forEach((b) => { b.disabled = true; });
+  $("log").textContent = "";
+  $("bar").value = 0;
+  try {
+    const port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x303a }] });
+    show("M5 につないでいます…");
+    transport = new Transport(port, false);
+    const loader = new ESPLoader({ transport, baudrate: BAUD, terminal });
+    await loader.main();
+    if (loader.chip.CHIP_NAME !== "ESP32-S3") throw new Error("つながっている機器は M5StickS3 ではありません");
+    $("bar").hidden = false;
+    started = true;
+    await loader.writeFlash({
+      fileArray: [{ data: bytes, address: APP_ADDRESS }], flashMode: "keep", flashFreq: "keep", flashSize: "keep", eraseAll: false, compress: true,
+      reportProgress: (_, written, total) => {
+        const percent = Math.floor(written / total * 100);
+        $("bar").value = percent;
+        show(`書き込んでいます… ${percent}%　ケーブルを抜かないでください`);
+      },
+    });
+    started = false;
+    await loader.after("hard_reset").catch((x) => log(`再起動: ${x.message}\n`));
+    show(`${version} を書き込みました。M5 の画面がつかなければ、電源ボタンを 1 回押してください。「緊急ボタン　つながっています」と出れば完了です。`, "good");
+  } catch (x) {
+    log(`${x.name}: ${x.message}\n`);
+    show(started ? "途中で止まりました。この状態では M5 を使えません。ケーブルを挿し直して、もう一度書き込んでください。"
+      : x.name === "NotFoundError" ? "M5 が選ばれませんでした。一覧に出ないときは、データ通信ができるケーブルに替えてみてください。"
+      : `始められませんでした。M5 の中身は変わっていません。ほかのタブやソフトを閉じ、ケーブルを挿し直してください。(${x.message})`, "bad");
+  } finally {
+    await transport?.disconnect().catch(() => {});
+    buttons.forEach((b) => { b.disabled = false; });
+  }
+};
+
+try {
+  const images = await Promise.all(IMAGES.map(unpack));
+  images.forEach((image, i) => {
+    const b = document.createElement("button");
+    b.textContent = i ? `前の版 (${image.version}) に戻す` : `${image.version} を書き込む`;
+    b.className = i ? "back" : "";
+    b.disabled = !navigator.serial;
+    b.onclick = () => write(image);
+    $("buttons").append(b);
+  });
+  if (navigator.serial) show("準備ができました。");
+  else show("このブラウザーでは使えません。パソコンの Chrome か Edge で開いてください。", "bad");
+} catch (x) { show(x.message, "bad"); }
+</script>
+</body>
+</html>
