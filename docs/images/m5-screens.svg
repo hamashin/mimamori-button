@@ -2,7 +2,7 @@
 <text x="24" y="34" font-size="16" font-weight="600" fill="#111827">1. 普段</text><rect x="24" y="44" width="240" height="135" fill="#111827"/>
 <text x="144" y="94.8" font-size="45.1" font-weight="600" text-anchor="middle" fill="#fff">21:14</text>
 <text x="144" y="138.5" font-size="33.8" font-weight="600" text-anchor="middle" fill="#fff">緊急ボタン</text>
-<text x="144" y="166.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">つながっています</text>
+<text x="144" y="166.7" font-size="18.8" font-weight="600" text-anchor="middle" fill="#fff">つながっています 電池62%</text>
 <text x="288" y="34" font-size="16" font-weight="600" fill="#111827">2. 押した直後</text><rect x="288" y="44" width="240" height="135" fill="#B91C1C"/>
 <text x="408" y="98.8" font-size="45.1" font-weight="600" text-anchor="middle" fill="#fff">10</text>
 <text x="408" y="135.6" font-size="26.3" font-weight="600" text-anchor="middle" fill="#fff">秒後に送ります</text>

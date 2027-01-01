@@ -8,7 +8,7 @@ using mimamori::Sound;
 
 namespace {
 constexpr int WIDTH = 240, HEIGHT = 135, MARGIN = 6, GAP = 6;
-constexpr uint8_t BRIGHT = 200, DIM = 40;
+constexpr uint8_t BRIGHT = 200, QR_BRIGHT = 70, DIM = 15;  // QR コードは、明るいと白く飛んでカメラで読めない
 constexpr uint32_t DIM_AFTER_MS = 30000;
 constexpr uint16_t rgb(uint32_t c) { return ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F); }
 constexpr uint16_t C_BLACK = rgb(0x111827), C_WHITE = rgb(0xFFFFFF), C_RED = rgb(0xB91C1C), C_GREEN = rgb(0x166534), C_BLUE = rgb(0x1D4ED8),
@@ -76,7 +76,7 @@ void View::page(uint16_t back, uint16_t fore, const std::vector<Line>& lines, bo
 }
 
 void View::qrPage(const std::string& qr, const std::vector<std::string>& guide) {
-  constexpr int QR_VERSION = 3, LINE = SMALL + GAP;  // 版 3 なら 1 マスが 4 ドットになり、離れても読み取れる
+  constexpr int QR_VERSION = 1, LINE = SMALL + GAP;  // 内容が入るいちばん小さい版を、部品が選ぶ。版が小さいほど、マスは大きい
   canvas_.fillSprite(C_WHITE);
   canvas_.qrcode(qr.c_str(), 0, 0, HEIGHT, QR_VERSION, false);
   canvas_.setFont(font(SMALL));
@@ -96,10 +96,10 @@ void View::draw(const State& s, uint32_t now) {
   for (const auto& text : s.guide) guide += "/" + text;
   const std::string key = std::to_string(static_cast<int>(s.screen)) + (s.configured ? "c" : "-") + (s.drill ? "d" : "-") + std::to_string(static_cast<int>(s.sideHint)) +
                           (s.checkFailed ? "f" : "-") + (s.checked ? "o" : "-") + std::to_string(s.countdown) + "|" + s.reply + "|" + s.toast + "|" + s.pressedAt + "|" + guide;
-  const std::string full = key + "|" + s.clock;
+  const std::string full = key + "|" + s.clock + "|" + std::to_string(s.battery);
   const bool quiet = s.screen == Screen::Idle && s.sideHint == SideHint::None && s.configured && s.guide.empty();
   if (full != last_) {
-    if (last_.compare(0, key.size() + 1, key + "|") != 0) changedAt_ = now;  // 時計が進んだだけなら明るくしない
+    if (last_.compare(0, key.size() + 1, key + "|") != 0) changedAt_ = now;  // 時計や電池の表示が変わっただけなら明るくしない
     last_ = full;
     if (!s.qr.empty()) qrPage(s.qr, s.guide);
     else if (!s.guide.empty()) page(C_BLUE, C_WHITE, [&] { std::vector<Line> l; for (const auto& text : s.guide) l.push_back({text, l.empty() ? MIDDLE : SMALL}); return l; }(), false);
@@ -109,7 +109,7 @@ void View::draw(const State& s, uint32_t now) {
     else switch (s.screen) {
       case Screen::Idle:
         if (s.checkFailed) page(C_YELLOW, C_BLACK, {{"通信できません", LARGE}, {"家族に電話してください", SMALL}, {"ボタンで音を止める", SMALL}}, false);
-        else page(C_BLACK, C_WHITE, {{s.clock, DIGITS}, {"緊急ボタン", LARGE}, {s.checked ? "つながっています" : "確認しています", SMALL}}, false);
+        else page(C_BLACK, C_WHITE, {{s.clock, DIGITS}, {"緊急ボタン", LARGE}, {(s.checked ? "つながっています" : "確認しています") + (s.battery < 0 ? "" : " 電池" + std::to_string(s.battery) + "%"), SMALL}}, false);
         break;
       case Screen::Countdown: page(C_RED, C_WHITE, {{std::to_string(s.countdown), DIGITS}, {"秒後に送ります", MIDDLE}, {"取り消しは2秒長押し", SMALL}}, s.drill); break;
       case Screen::Canceled: page(C_GRAY, C_WHITE, {{"取り消しました", LARGE}, {"誰にも送っていません", SMALL}}, false); break;
@@ -128,7 +128,7 @@ void View::draw(const State& s, uint32_t now) {
       case Screen::DrillReady: page(C_PURPLE, C_WHITE, {{"大きいボタンを", MIDDLE}, {"押してください", MIDDLE}}, true); break;
     }
   }
-  M5.Display.setBrightness(quiet && !s.checkFailed && now - changedAt_ > DIM_AFTER_MS ? DIM : BRIGHT);
+  M5.Display.setBrightness(quiet && !s.checkFailed && now - changedAt_ > DIM_AFTER_MS ? DIM : s.qr.empty() ? BRIGHT : QR_BRIGHT);
 }
 
 void View::play(Sound sound) {

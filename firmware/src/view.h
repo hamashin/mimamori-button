@@ -12,13 +12,15 @@ class View {
     mimamori::Screen screen = mimamori::Screen::Idle;
     bool configured = true, drill = false, checkFailed = false, checked = false;
     mimamori::SideHint sideHint = mimamori::SideHint::None;
-    int countdown = 0;
+    int countdown = 0, battery = -1;  // battery は電池の残り (%)。分からなければ負の値
     std::string clock, pressedAt, reply, toast;
     std::string qr;                  // あれば、QR コードと案内を出す
     std::vector<std::string> guide;  // Wi-Fi の設定中の案内。あれば、ほかの画面より優先する
   };
   /** 内容が変わったときだけ描き直す */
   void draw(const State& s, uint32_t now);
+  /** 暗くした画面を明るくする */
+  void wake(uint32_t now) { changedAt_ = now; }
   void play(mimamori::Sound sound);
   /** 音の続きを鳴らす。alarm の間は警報を繰り返す */
   void tick(bool alarm);

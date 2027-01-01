@@ -2,6 +2,7 @@
 #include <vector>
 #include "checker.h"
 #include "flow.h"
+#include "motion.h"
 #include "side_hold.h"
 #include "wifi_list.h"
 using namespace mimamori;
@@ -135,6 +136,9 @@ int main() {
     CHECK((mergeWifi(old, {"b", "9"}, true) == WifiList{{"b", "9"}, {"a", "1"}, {"c", "3"}}));
   });
   test("Wi-Fi の QR コードは、記号を区別できる形にする", [] {
+    CHECK(wifiQr(std::string(SETUP_NAME_HEAD) + std::string(SETUP_NAME_LENGTH, 'a'), std::string(SETUP_PASSWORD_LENGTH, 'a')).size() <= 32);  // 32 文字までなら、マスの大きい版 2 に収まる
+    CHECK(SETUP_PASSWORD_LENGTH >= 8);  // WPA2 の下限
+    CHECK(pageQr("192.168.4.1") == "HTTP://192.168.4.1/");  // 大文字と数字だけの 25 文字までなら、さらに大きい版 1 に収まる
     CHECK(wifiQr("mimamori-1", "abc") == "WIFI:T:WPA;S:mimamori-1;P:abc;;");
     CHECK(wifiQr("a;b", "c:\\,\"") == "WIFI:T:WPA;S:a\\;b;P:c\\:\\\\\\,\\\";;");
   });
@@ -192,6 +196,17 @@ int main() {
     SideHold s; CHECK(s.tick(false, 1000, true) == Act::None); s.tick(true, 2000, true); CHECK(!s.offReady()); CHECK(s.tick(true, 7000, true) == Act::None); CHECK(s.offReady());
     CHECK(s.tick(true, 7100, false) == Act::None); CHECK(!s.offReady());
     CHECK(s.tick(true, 7200, true) == Act::None); CHECK(s.tick(false, 7300, true) == Act::PowerOff); CHECK(!s.offReady()); CHECK(s.tick(false, 7400, true) == Act::None);
+  });
+  test("置いたままの揺らぎでは反応せず、持ち上げや傾きで反応し、置き直せば収まる", [] {
+    Motion m;
+    CHECK(!m.moved(0, 0, 1));  // 最初の 1 回は基準にするだけ
+    for (int i = 0; i < 100; i++) CHECK(!m.moved(i % 2 ? 0.02f : -0.02f, 0, i % 3 ? 1.0f : 1.02f));
+    CHECK(m.moved(0, 0.2f, 1));
+    for (int i = 0; i < 100; i++) m.moved(0, 1, 0);  // 立てた向きで置いた
+    CHECK(!m.moved(0, 1, 0)); CHECK(m.moved(0, 1, 0.2f));
+    Motion tilt; bool seen = false;  // 1 秒で 30 度ほどの、ゆっくりした傾き
+    for (int i = 0; i <= 10; i++) seen = tilt.moved(0, 0.05f * i, 1 - 0.0134f * i) || seen;
+    CHECK(seen);
   });
   std::printf("%s\n", failures ? "失敗あり" : "すべて成功");
   return failures ? 1 : 0;

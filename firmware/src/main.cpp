@@ -5,6 +5,7 @@
 #include <sys/time.h>
 #include <memory>
 #include "checker.h"
+#include "motion.h"
 #include "net.h"
 #include "portal.h"
 #include "settings.h"
@@ -16,7 +17,7 @@ using namespace mimamori;
 namespace {
 constexpr int64_t CLOCK_VALID_FROM = 1'767'225'600;  // 2026-01-01。これより前なら、時計がまだ合っていない
 constexpr int JST_SECONDS = 9 * 3600;
-constexpr int64_t TOAST_MS = 5000, WIFI_SAVED_MS = 10000, POWER_RETRY_MS = 60000;
+constexpr int64_t TOAST_MS = 5000, WIFI_SAVED_MS = 10000, POWER_RETRY_MS = 60000, BATTERY_MS = 60000, MOTION_MS = 100;
 constexpr size_t SERIAL_LINE_MAX = 2048;
 
 std::string newId() {
@@ -207,7 +208,17 @@ class App {
     s.pressedAt = jst(flow_.pressedEpochMs(), "%m月%d日 %H:%M");
     s.reply = flow_.replyText();
     s.toast = toast_;
+    if (t >= batteryAt_) {  // 電圧から求める値は細かく揺れるので、1 分に 1 回だけ読む
+      batteryAt_ = t + BATTERY_MS;
+      battery_ = M5.Power.getBatteryLevel();
+    }
+    s.battery = battery_;
     guideWifi(s);
+    if (t >= motionAt_ && M5.Imu.isEnabled()) {
+      motionAt_ = t + MOTION_MS;
+      float x, y, z;
+      if (M5.Imu.getAccel(&x, &y, &z) && motion_.moved(x, y, z)) view_.wake(t);
+    }
     view_.draw(s, t);
   }
 
@@ -248,7 +259,9 @@ class App {
   const char* wifiError_ = nullptr;
   int64_t powerRetryAt_ = POWER_RETRY_MS;
   std::string toast_, line_;
-  int64_t toastUntil_ = 0;
+  int64_t toastUntil_ = 0, batteryAt_ = 0, motionAt_ = 0;
+  int battery_ = -1;
+  Motion motion_;
 };
 
 App& app() { static App a; return a; }  // 最初に使うとき (setup の中) に作る

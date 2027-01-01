@@ -8,7 +8,7 @@
 
 namespace {
 constexpr int64_t SCAN_MS = 15000, TRY_MS = 20000, FAILED_SHOWN_MS = 6000, IDLE_MS = 10 * 60 * 1000;
-constexpr int CHANNEL = 1, CLIENTS_MAX = 2, PASSWORD_LENGTH = 10, NAME_LENGTH = 4;
+constexpr int CHANNEL = 1, CLIENTS_MAX = 2;
 constexpr uint16_t DNS_PORT = 53;
 
 /** 見間違えやすい文字を除いた、その場限りの文字列 */
@@ -41,13 +41,13 @@ bool Portal::idle(int64_t now) const { return step_ != Step::Trying && step_ != 
 
 std::string Portal::qr() const {
   if (step_ == Step::Join) return mimamori::wifiQr(ssid_, password_);
-  if (step_ == Step::Open) return ("http://" + WiFi.softAPIP().toString() + "/").c_str();
+  if (step_ == Step::Open) return mimamori::pageQr(WiFi.softAPIP().toString().c_str());
   return "";
 }
 
 void Portal::open() {
-  ssid_ = "mimamori-" + randomText(NAME_LENGTH);  // 乱数は、無線を動かした後でないと予測されうる
-  password_ = randomText(PASSWORD_LENGTH);
+  ssid_ = mimamori::SETUP_NAME_HEAD + randomText(mimamori::SETUP_NAME_LENGTH);  // 乱数は、無線を動かした後でないと予測されうる
+  password_ = randomText(mimamori::SETUP_PASSWORD_LENGTH);
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAP(ssid_.c_str(), password_.c_str(), CHANNEL, false, CLIENTS_MAX);
   dns_.start(DNS_PORT, "*", WiFi.softAPIP());  // どの名前も自分に向けると、スマホが設定ページを自動で開く
