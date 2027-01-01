@@ -2,6 +2,7 @@
 #include <vector>
 #include "checker.h"
 #include "flow.h"
+#include "motion.h"
 #include "side_hold.h"
 #include "wifi_list.h"
 using namespace mimamori;
@@ -192,6 +193,17 @@ int main() {
     SideHold s; CHECK(s.tick(false, 1000, true) == Act::None); s.tick(true, 2000, true); CHECK(!s.offReady()); CHECK(s.tick(true, 7000, true) == Act::None); CHECK(s.offReady());
     CHECK(s.tick(true, 7100, false) == Act::None); CHECK(!s.offReady());
     CHECK(s.tick(true, 7200, true) == Act::None); CHECK(s.tick(false, 7300, true) == Act::PowerOff); CHECK(!s.offReady()); CHECK(s.tick(false, 7400, true) == Act::None);
+  });
+  test("置いたままの揺らぎでは反応せず、持ち上げや傾きで反応し、置き直せば収まる", [] {
+    Motion m;
+    CHECK(!m.moved(0, 0, 1));  // 最初の 1 回は基準にするだけ
+    for (int i = 0; i < 100; i++) CHECK(!m.moved(i % 2 ? 0.02f : -0.02f, 0, i % 3 ? 1.0f : 1.02f));
+    CHECK(m.moved(0, 0.2f, 1));
+    for (int i = 0; i < 100; i++) m.moved(0, 1, 0);  // 立てた向きで置いた
+    CHECK(!m.moved(0, 1, 0)); CHECK(m.moved(0, 1, 0.2f));
+    Motion tilt; bool seen = false;  // 1 秒で 30 度ほどの、ゆっくりした傾き
+    for (int i = 0; i <= 10; i++) seen = tilt.moved(0, 0.05f * i, 1 - 0.0134f * i) || seen;
+    CHECK(seen);
   });
   std::printf("%s\n", failures ? "失敗あり" : "すべて成功");
   return failures ? 1 : 0;

@@ -8,7 +8,7 @@ using mimamori::Sound;
 
 namespace {
 constexpr int WIDTH = 240, HEIGHT = 135, MARGIN = 6, GAP = 6;
-constexpr uint8_t BRIGHT = 200, DIM = 40;
+constexpr uint8_t BRIGHT = 200, DIM = 15;
 constexpr uint32_t DIM_AFTER_MS = 30000;
 constexpr uint16_t rgb(uint32_t c) { return ((c >> 8) & 0xF800) | ((c >> 5) & 0x07E0) | ((c >> 3) & 0x001F); }
 constexpr uint16_t C_BLACK = rgb(0x111827), C_WHITE = rgb(0xFFFFFF), C_RED = rgb(0xB91C1C), C_GREEN = rgb(0x166534), C_BLUE = rgb(0x1D4ED8),
@@ -96,10 +96,10 @@ void View::draw(const State& s, uint32_t now) {
   for (const auto& text : s.guide) guide += "/" + text;
   const std::string key = std::to_string(static_cast<int>(s.screen)) + (s.configured ? "c" : "-") + (s.drill ? "d" : "-") + std::to_string(static_cast<int>(s.sideHint)) +
                           (s.checkFailed ? "f" : "-") + (s.checked ? "o" : "-") + std::to_string(s.countdown) + "|" + s.reply + "|" + s.toast + "|" + s.pressedAt + "|" + guide;
-  const std::string full = key + "|" + s.clock;
+  const std::string full = key + "|" + s.clock + "|" + std::to_string(s.battery);
   const bool quiet = s.screen == Screen::Idle && s.sideHint == SideHint::None && s.configured && s.guide.empty();
   if (full != last_) {
-    if (last_.compare(0, key.size() + 1, key + "|") != 0) changedAt_ = now;  // 時計が進んだだけなら明るくしない
+    if (last_.compare(0, key.size() + 1, key + "|") != 0) changedAt_ = now;  // 時計や電池の表示が変わっただけなら明るくしない
     last_ = full;
     if (!s.qr.empty()) qrPage(s.qr, s.guide);
     else if (!s.guide.empty()) page(C_BLUE, C_WHITE, [&] { std::vector<Line> l; for (const auto& text : s.guide) l.push_back({text, l.empty() ? MIDDLE : SMALL}); return l; }(), false);
@@ -109,7 +109,7 @@ void View::draw(const State& s, uint32_t now) {
     else switch (s.screen) {
       case Screen::Idle:
         if (s.checkFailed) page(C_YELLOW, C_BLACK, {{"通信できません", LARGE}, {"家族に電話してください", SMALL}, {"ボタンで音を止める", SMALL}}, false);
-        else page(C_BLACK, C_WHITE, {{s.clock, DIGITS}, {"緊急ボタン", LARGE}, {s.checked ? "つながっています" : "確認しています", SMALL}}, false);
+        else page(C_BLACK, C_WHITE, {{s.clock, DIGITS}, {"緊急ボタン", LARGE}, {(s.checked ? "つながっています" : "確認しています") + (s.battery < 0 ? "" : " 電池" + std::to_string(s.battery) + "%"), SMALL}}, false);
         break;
       case Screen::Countdown: page(C_RED, C_WHITE, {{std::to_string(s.countdown), DIGITS}, {"秒後に送ります", MIDDLE}, {"取り消しは2秒長押し", SMALL}}, s.drill); break;
       case Screen::Canceled: page(C_GRAY, C_WHITE, {{"取り消しました", LARGE}, {"誰にも送っていません", SMALL}}, false); break;
