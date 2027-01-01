@@ -1,5 +1,6 @@
 #include <cstdio>
 #include <vector>
+#include "battery.h"
 #include "checker.h"
 #include "flow.h"
 #include "motion.h"
@@ -196,6 +197,10 @@ int main() {
     SideHold s; CHECK(s.tick(false, 1000, true) == Act::None); s.tick(true, 2000, true); CHECK(!s.offReady()); CHECK(s.tick(true, 7000, true) == Act::None); CHECK(s.offReady());
     CHECK(s.tick(true, 7100, false) == Act::None); CHECK(!s.offReady());
     CHECK(s.tick(true, 7200, true) == Act::None); CHECK(s.tick(false, 7300, true) == Act::PowerOff); CHECK(!s.offReady()); CHECK(s.tick(false, 7400, true) == Act::None);
+  });
+  test("電池の表示は、充電しているときだけ「充電中」に変わり、残りが読めなければ数字を出さない", [] {
+    CHECK(batteryText(62, false) == "電池62%"); CHECK(batteryText(62, true) == "充電中62%"); CHECK(batteryText(0, false) == "電池0%");
+    CHECK(batteryText(-1, false).empty()); CHECK(batteryText(-1, true) == "充電中");
   });
   test("置いたままの揺らぎでは反応せず、持ち上げや傾きで反応し、置き直せば収まる", [] {
     Motion m;

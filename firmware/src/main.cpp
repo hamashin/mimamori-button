@@ -4,6 +4,7 @@
 #include <esp_timer.h>
 #include <sys/time.h>
 #include <memory>
+#include "battery.h"
 #include "checker.h"
 #include "motion.h"
 #include "net.h"
@@ -17,7 +18,7 @@ using namespace mimamori;
 namespace {
 constexpr int64_t CLOCK_VALID_FROM = 1'767'225'600;  // 2026-01-01。これより前なら、時計がまだ合っていない
 constexpr int JST_SECONDS = 9 * 3600;
-constexpr int64_t TOAST_MS = 5000, WIFI_SAVED_MS = 10000, POWER_RETRY_MS = 60000, BATTERY_MS = 60000, MOTION_MS = 100;
+constexpr int64_t TOAST_MS = 5000, WIFI_SAVED_MS = 10000, POWER_RETRY_MS = 60000, BATTERY_MS = 60000, CHARGE_MS = 2000, MOTION_MS = 100;
 constexpr size_t SERIAL_LINE_MAX = 2048;
 
 std::string newId() {
@@ -212,7 +213,11 @@ class App {
       batteryAt_ = t + BATTERY_MS;
       battery_ = M5.Power.getBatteryLevel();
     }
-    s.battery = battery_;
+    if (t >= chargeAt_) {  // ケーブルの抜き差しは、すぐに表示へ出す
+      chargeAt_ = t + CHARGE_MS;
+      charging_ = M5.Power.isCharging();
+    }
+    s.battery = batteryText(battery_, charging_);
     guideWifi(s);
     if (t >= motionAt_ && M5.Imu.isEnabled()) {
       motionAt_ = t + MOTION_MS;
@@ -259,7 +264,8 @@ class App {
   const char* wifiError_ = nullptr;
   int64_t powerRetryAt_ = POWER_RETRY_MS;
   std::string toast_, line_;
-  int64_t toastUntil_ = 0, batteryAt_ = 0, motionAt_ = 0;
+  int64_t toastUntil_ = 0, batteryAt_ = 0, chargeAt_ = 0, motionAt_ = 0;
+  bool charging_ = false;
   int battery_ = -1;
   Motion motion_;
 };

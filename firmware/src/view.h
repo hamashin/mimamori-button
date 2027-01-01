@@ -12,7 +12,8 @@ class View {
     mimamori::Screen screen = mimamori::Screen::Idle;
     bool configured = true, drill = false, checkFailed = false, checked = false;
     mimamori::SideHint sideHint = mimamori::SideHint::None;
-    int countdown = 0, battery = -1;  // battery は電池の残り (%)。分からなければ負の値
+    int countdown = 0;
+    std::string battery;  // 電池の残りか「充電中」。分からなければ空
     std::string clock, pressedAt, reply, toast;
     std::string qr;                  // あれば、QR コードと案内を出す
     std::vector<std::string> guide;  // Wi-Fi の設定中の案内。あれば、ほかの画面より優先する
